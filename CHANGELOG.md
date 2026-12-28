@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.1](https://github.com/Avunu/nix-devops/compare/v1.27.0...v1.27.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **node:** install pnpm locks that pnpm 11.29 refuses ([#180](https://github.com/Avunu/nix-devops/issues/180)) ([3d216ae](https://github.com/Avunu/nix-devops/commit/3d216ae6ddd3a6b6bd92edb3e08956fe279c25e1))
+
 ## [1.27.0](https://github.com/Avunu/nix-devops/compare/v1.26.0...v1.27.0) (2026-12-28)
 
 
