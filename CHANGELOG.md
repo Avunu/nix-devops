@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0](https://github.com/Avunu/nix-devops/compare/v1.26.0...v1.27.0) (2026-12-28)
+
+
+### Features
+
+* **tests:** do not fsync the disks of VM tests ([#178](https://github.com/Avunu/nix-devops/issues/178)) ([32188b7](https://github.com/Avunu/nix-devops/commit/32188b76b36d6f0b97937ac25aacd6a208da0793))
+
 ## [1.26.0](https://github.com/Avunu/nix-devops/compare/v1.25.0...v1.26.0) (2026-12-26)
 
 
