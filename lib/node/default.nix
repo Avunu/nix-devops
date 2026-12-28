@@ -566,8 +566,7 @@ rec {
             };
           };
 
-          # pnpm2nix-nzbr's derivation.nix, without its build: every tarball
-          # into the store, then a frozen install from the rewritten lock.
+          # pnpm2nix-nzbr's plan, installed frozen from the rewritten lock.
           pnpm =
             let
               pnpmLock' = pnpmLockWith { inherit label; };
@@ -575,30 +574,30 @@ rec {
                 inherit pkgs pnpm2nix lockFile;
                 registry = pnpmLock'.registryOf target.src;
               };
-              patchedLock = pkgs.writeText "pnpm-lock.yaml" (builtins.toJSON plan.patchedLockfile);
-              tarballs = pkgs.writeText "${name}-pnpm-tarballs" (
-                lib.concatMapStringsSep "\n" toString (lib.unique plan.dependencyTarballs)
-              );
+              installer = pnpmLock'.installer {
+                inherit
+                  pkgs
+                  nodejs
+                  plan
+                  name
+                  ;
+              };
             in
             {
               nativeBuildInputs = [
                 nodejs
                 manager
               ];
-              # The lock's shape is pnpm2nix's rewrite of it, not what pnpm
-              # would write; trusting it skips the resolution-shape check.
+              # Not checked against the registry's metadata, which is not there.
               env.pnpm_config_trust_lockfile = "true";
               env.PNPM_CONFIG_TRUST_LOCKFILE = "true";
+              __darwinAllowLocalNetworking = true;
               configurePhase = ''
                 runHook preConfigure
                 export HOME="$NIX_BUILD_TOP/home"
                 mkdir -p "$HOME"
                 export npm_config_nodedir=${nodejs}
-                store=$(pnpm store path)
-                mkdir -p "$(dirname "$store")"
-                cp -f ${patchedLock} pnpm-lock.yaml
-                pnpm store add --silent $(cat ${tarballs})
-                pnpm install --ignore-scripts --force --frozen-lockfile
+                ${installer} --ignore-scripts --force
                 runHook postConfigure
               '';
             };

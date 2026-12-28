@@ -166,4 +166,19 @@ rec {
           targetCpu = hostCpu pkgs.stdenv.hostPlatform;
         }
       );
+
+  # A command that installs a plan in the current directory: `<installer> [pnpm
+  # install's arguments]`, with node and that pnpm on PATH. The packages reach
+  # pnpm over the loopback (pnpm-install.mjs says why), so neither `pnpm store
+  # add` nor `--offline` goes with it.
+  installer =
+    {
+      pkgs,
+      nodejs,
+      plan,
+      name ? "pnpm",
+    }:
+    pkgs.writeShellScript "${name}-install" ''
+      exec ${lib.getExe nodejs} ${./pnpm-install.mjs} ${pkgs.writeText "${name}-pnpm-lock.json" (builtins.toJSON plan.patchedLockfile)} "$@"
+    '';
 }

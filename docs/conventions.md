@@ -265,9 +265,10 @@ A JavaScript target is a directory with a `package.json`: an Odoo addon, a Frapp
 -   **Convention:** every install is frozen, offline and `--ignore-scripts`. No hash is kept by hand: each manager fetches tarballs by the hashes its own lockfile records.
     -   **npm:** nixpkgs' `importNpmLock`.
     -   **yarn 1:** `lib.node.yarnLock`, from frappe-nix's yarn.lock reader.
-    -   **pnpm:** pnpm2nix-nzbr's `processLockfile`, which the product passes in as a `flake = false` input. Two caveats:
+    -   **pnpm:** pnpm2nix-nzbr's `processLockfile`, which the product passes in as a `flake = false` input, installed with `pnpmLock.installer`. Three caveats:
         -   pnpm2nix reads the lock through import-from-derivation, for pnpm targets only. A CI step that runs `nix flake check --no-build` has to realise it first.
         -   pnpm 11+ writes two YAML documents into one lockfile when `devEngines` pins pnpm. Only the last (the project's) is read.
+        -   pnpm 11.29+ refuses a lock whose registry packages resolve to `file:` tarballs, whatever `trust_lockfile` says. The installer serves the plan's store paths over the loopback instead. Do not install `plan.patchedLockfile` directly.
 
     A node_modules derivation's source is only the manifests: `package.json`, the lock, `.npmrc`/`.yarnrc`/`.pnpmfile.cjs`/`pnpm-workspace.yaml`, and each workspace member's `package.json`. An edit to code therefore never reinstalls.
 
