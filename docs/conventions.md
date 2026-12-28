@@ -818,7 +818,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
     | --- | --- |
     | `script <x> { src ? null, tools ? [ ], env ? { }, drvArgs ? { } } <text>` | A shell script, run with `tools` on PATH, in a writable copy of `src` if given, with a writable `HOME` and pipefail on. It passes when it exits 0. It may write a report to `$out`, a file or a directory. |
     | `eval <x> { assertion, message }` or `eval <x> { expected, actual, message ? "" }` | A Nix expression, judged at evaluation and reported at build, so a failure fails one named check, not the whole evaluation. The failure prints the message and, for `expected`/`actual`, a diff of their JSON. |
-    | `nixosTest <x> <module>` | A NixOS VM test (`pkgs.testers.runNixOSTest`), named by the helper; the module sets no `name`. |
+    | `nixosTest <x> <module>` | A NixOS VM test (`pkgs.testers.runNixOSTest`), named by the helper; the module sets no `name`. Its VMs' disks have `cache=unsafe` (`lib.testDisks`). |
     | `checkName <x>` | The derivation name, `<product>-<x>-check`, for a check built some other way. |
 
     `lib.checks.nixLint` and `lib.checks.sharedConfig` are built with it and take the same `product`.

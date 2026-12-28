@@ -2,6 +2,8 @@
 # them with. docs/conventions.md, Tests, has the naming scheme `mk` applies.
 { lib }:
 let
+  testDisks = import ../test-disks.nix { inherit lib; };
+
   # The base's copies of the shared repository files (docs/conventions.md,
   # Repository files), which `sharedConfig` and `nixLint` compare a product's
   # copies with.
@@ -132,12 +134,14 @@ let
           );
 
       # A NixOS VM test (pkgs.testers.runNixOSTest). The helper names it
-      # `<product>-<name>`, so the test module sets no `name` of its own.
+      # `<product>-<name>`, so the test module sets no `name` of its own, and keeps the
+      # VMs' disks from being fsynced (lib/test-disks.nix).
       nixosTest =
         name: test:
         pkgs.testers.runNixOSTest {
           imports = [ test ];
           name = "${product}-${name}";
+          defaults = testDisks.module;
         };
     };
 
