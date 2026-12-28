@@ -92,6 +92,7 @@ let
     pnpm-derived-packagemanager = "error";
     pnpm-derived-stale = "error";
     pnpm-derived-unmarked = "error";
+    pnpm-nested = row "pnpm" "pnpm-lock.yaml" false true [ ] "11";
     pnpm-workspace = row "pnpm" "pnpm-lock.yaml" true true [ "types" ] "12";
     yarn = row "yarn" "yarn.lock" true true [ ] null;
     yarn-workspace =
@@ -402,6 +403,19 @@ let
     };
   };
 
+  # A package with a dependency of its own, by pnpm 11: since 11.29 it refuses
+  # such a lock when the tarballs are files, whatever trust_lockfile says. The
+  # other fixtures' packages depend on nothing, and pass either way.
+  nestedModules = node.modules {
+    inherit
+      pkgs
+      label
+      nodejs
+      pnpm2nix
+      ;
+    target = targetAt "pnpm-nested";
+  };
+
   yarnLockCheck = import ./yarn-lock.nix {
     inherit pkgs checks;
     yl = node.yarnLock;
@@ -452,6 +466,11 @@ checks.script name { tools = [ pkgs.findutils ]; } ''
       "$([ -f ${built.pnpm-workspace}/types/index.js ] && echo yes)"
     eq "a pnpm source that is a store path: its node_modules derivation evaluates" "yes" \
       "$([ -n '${storeModules}' ] && echo yes)"
+
+    eq "pnpm 11 installs a package that has a dependency of its own" "6.0.0" \
+      "$(${lib.getExe pkgs.jq} -r .version ${nestedModules}/node_modules/.pnpm/is-odd@3.0.1/node_modules/is-number/package.json)"
+    eq "…and what it kept of the lock names no port" "0" \
+      "$(grep -c 127.0.0.1 ${nestedModules}/node_modules/.pnpm/lock.yaml || true)"
 
     echo "── yarn.lock ─────────────────────────────────────────────────"
     cat ${yarnLockCheck}
