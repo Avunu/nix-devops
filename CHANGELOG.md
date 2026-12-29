@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.28.0](https://github.com/Avunu/nix-devops/compare/v1.27.1...v1.28.0) (2026-12-29)
+
+
+### Features
+
+* **ci:** caller's own prek, and a split patch/push autofix ([#183](https://github.com/Avunu/nix-devops/issues/183)) ([84dd5dc](https://github.com/Avunu/nix-devops/commit/84dd5dc040c1987b3ed5e04692cff11dd6371997))
+* **ports:** let a strict port lease move in CI mode ([#184](https://github.com/Avunu/nix-devops/issues/184)) ([0c49dc1](https://github.com/Avunu/nix-devops/commit/0c49dc1fd0dcb1dcec9c460535cc63a99741f21a))
+
 ## [1.27.1](https://github.com/Avunu/nix-devops/compare/v1.27.0...v1.27.1) (2026-12-28)
 
 
