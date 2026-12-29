@@ -77,6 +77,13 @@ def read_odoo_log(text: str) -> dict[str, str]:
     return outcomes
 
 
+def merge(results: dict[str, str], more: dict[str, str]) -> None:
+    """Add one input's outcomes. A proof that did not pass anywhere stays so."""
+    for key, outcome in more.items():
+        if results.get(key, "passed") == "passed":
+            results[key] = outcome
+
+
 def odoo_key(test: str) -> str | None:
     """The log's name for `path/addon/tests/test_x.py::TestX.test_y`, else None."""
     path, sep, name = test.partition("::")
@@ -112,7 +119,11 @@ def load_rules(path: Path) -> tuple[str, list[dict]]:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         guide = str(data["source"]["guide"])
         rules = list(data["rules"])
+        seen: set[str] = set()
         for rule in rules:
+            if rule["id"] in seen:
+                raise InputError(f"{path}: {rule['id']} is there twice")
+            seen.add(rule["id"])
             if rule["status"] not in STATUSES:
                 raise InputError(
                     f"{path}: {rule['id']} has unknown status {rule['status']!r}"
@@ -159,6 +170,21 @@ def report(
             rows.append([status, *per, sum(per)])
     out += _table(["Status", *severities, "All"], rows)
 
+    outcomes: Counter = Counter()
+    for rule in rules:
+        if rule["status"] != "not_applicable":
+            for outcome in rule.get("csf") or ["none named"]:
+                outcomes[outcome, shown[rule["id"]]] += 1
+    if any(rule.get("csf") for rule in rules):
+        names = sorted({outcome for outcome, _ in outcomes})
+        used = [s for s in (NOT_PROVEN, *STATUSES) if any(k == s for _, k in outcomes)]
+        out += ["", "### By NIST CSF outcome", ""]
+        out += ["A rule can count under more than one outcome.", ""]
+        out += _table(
+            ["Outcome", *used],
+            [[name, *(outcomes[name, s] for s in used)] for name in names],
+        )
+
     high = [
         r for r in rules if r["severity"] == "high" and r["status"] != "not_applicable"
     ]
@@ -176,6 +202,15 @@ def report(
         out += _table(
             ["Rule", "Why"], [[rule, "; ".join(why)] for rule, why in reasons.items()]
         )
+    broken = []
+    for rule in rules:
+        if rule["status"] != "met":
+            why = missing_proof({"tests": rule.get("tests")}, results, False)
+            if rule.get("tests") and why:
+                broken.append([rule["id"], "; ".join(why)])
+    if broken:
+        out += ["", "### Tests cited by other rules that did not pass", ""]
+        out += _table(["Rule", "Why"], broken)
     return "\n".join(out) + "\n"
 
 
@@ -206,16 +241,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         results: dict[str, str] = {}
         for path in args.odoo_log:
-            results.update(read_odoo_log(path.read_text("utf-8", errors="replace")))
+            merge(results, read_odoo_log(path.read_text("utf-8", errors="replace")))
         for path in args.results:
-            results.update(json.loads(path.read_text("utf-8")))
+            merge(results, json.loads(path.read_text("utf-8")))
         loaded = [load_rules(path) for path in args.rules]
     except (InputError, OSError, ValueError, TypeError) as error:
         print(f"security-scorecard: {error}", file=sys.stderr)
         return 2
 
     print("# Security scorecard\n")
-    print("Report only: nothing here fails a build.\n")
+    print("Report only: nothing here fails a build. It covers only the guides below.")
+    print("Not measured: training, incident response, vendor reviews.\n")
     for guide, rules in loaded:
         print(report(guide, rules, results, args.lint_passed))
     return 0

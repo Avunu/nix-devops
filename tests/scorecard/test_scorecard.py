@@ -55,6 +55,11 @@ class TestProof(unittest.TestCase):
         text = PREFIX + "odoo.addons.ab_core.tests.test_x: Starting TestX.test_y ..."
         self.assertEqual(outcome(text + "\n" + END), [f"{TEST}: not run"])
 
+    def test_a_failure_in_one_input_is_not_overwritten_by_a_pass(self):
+        results = {"a": "failed"}
+        scorecard.merge(results, {"a": "passed", "b": "passed"})
+        self.assertEqual(results, {"a": "failed", "b": "passed"})
+
     def test_a_named_proof_comes_from_the_results(self):
         named = rule(tests=["check: security-policy"])
         passed = {"check: security-policy": "passed"}
@@ -90,11 +95,24 @@ class TestCommand(unittest.TestCase):
         self.assertIn("| X-1 | not_proven | a\\|b |", out)
         self.assertIn(f"| X-1 | {TEST}: not run |", out)
 
+    def test_outcomes_are_counted_and_other_rules_tests_are_checked(self):
+        _, out = self.run_main(
+            "source: {guide: G}\n"
+            "rules: [{id: X-1, severity: low, status: partial, csf: [PR.AA-05],"
+            f" tests: ['{TEST}']}}]\n"
+        )
+        self.assertIn("| PR.AA-05 | 1 |", out)
+        self.assertIn("did not pass", out)
+
     def test_a_file_it_cannot_trust_is_an_error_not_a_clean_report(self):
         for text in (
             "rules: [",
             "source: {guide: G}\nrules: []\n",
             "source: {guide: G}\nrules: [{id: X, severity: low, status: fine}]\n",
+            (
+                "source: {guide: G}\nrules: [{id: X, severity: low, status: gap},"
+                " {id: X, severity: low, status: gap}]\n"
+            ),
         ):
             with self.subTest(text):
                 self.assertEqual(self.run_main(text)[0], 2)
