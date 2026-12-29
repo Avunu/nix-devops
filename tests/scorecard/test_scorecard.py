@@ -6,9 +6,9 @@ from pathlib import Path
 
 import scorecard
 
-TEST = "custom/ab_api/tests/test_x.py::TestX.test_y"
+TEST = "custom/example_api/tests/test_x.py::TestX.test_y"
 PREFIX = "2026-12-29 10:00:00,000 7 INFO db "
-MODULE = "odoo.addons.ab_api.tests.test_x: "
+MODULE = "odoo.addons.example_api.tests.test_x: "
 END = PREFIX + "odoo.service.server: 1 post-tests in 0.10s, 3 queries"
 
 
@@ -52,7 +52,7 @@ class TestProof(unittest.TestCase):
         self.assertEqual(outcome(text), [f"{TEST}: did not finish"])
 
     def test_the_same_name_in_another_module_is_another_test(self):
-        text = PREFIX + "odoo.addons.ab_core.tests.test_x: Starting TestX.test_y ..."
+        text = PREFIX + "odoo.addons.example_core.tests.test_x: Starting TestX.test_y ..."
         self.assertEqual(outcome(text + "\n" + END), [f"{TEST}: not run"])
 
     def test_a_failure_in_one_input_is_not_overwritten_by_a_pass(self):
