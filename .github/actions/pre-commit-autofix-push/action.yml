@@ -5,7 +5,14 @@ description: >-
 
 # For a repository whose push token must not be in a job that runs its code. The caller
 # checks out the pull request's head with `persist-credentials: false`, downloads the
-# patch, and runs this; the job needs `contents: write` (unless `push-token` is an App's),
+# patch, and runs this.
+#
+# Name it by its pinned remote path (Avunu/nix-devops/.github/actions/pre-commit-autofix-push@<sha>),
+# never a local ./ one: that would be read from the pull request's own checkout, and run its
+# scripts with the push token.
+#
+# It pushes changes, mode changes and deletions of tracked files, and refuses anything else
+# and anything under .github. The job needs `contents: write` (unless `push-token` is an App's),
 # `actions: write` (with `dispatch`) and `pull-requests: write`, and runs on a hosted runner.
 #
 # With an App's token as `push-token` the push starts the pull request's workflows by

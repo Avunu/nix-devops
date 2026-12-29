@@ -60,12 +60,23 @@ fi
 
 # Only the files that were rewritten: a stray file a hook leaves is not a fix.
 git add --update
+# Nor a submodule's commit: a hook that moved a checkout has not fixed this repository, and
+# neither half pushes a pointer.
+mapfile -t gitlinks < <(git diff --cached --raw --no-renames | awk -F'\t' '$1 ~ /^:160000 |^:[0-7]+ 160000 /{print $2}')
+if [ "${#gitlinks[@]}" -gt 0 ]; then
+  echo "::warning title=pre-commit-autofix::not pushing the submodule changes: ${gitlinks[*]}"
+  git reset --quiet -- "${gitlinks[@]}"
+fi
+if git diff --cached --quiet; then
+  echo "empty=true" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
 
 # The unprivileged half of a split run: hand the fixes to pre-commit-autofix-push, with the
 # last hook run beside them for its comment.
 if [ -n "${PATCH:-}" ]; then
   mkdir -p "$(dirname "$PATCH")"
-  git diff --cached --binary --no-renames --ignore-submodules=all >"$PATCH"
+  git diff --cached --binary --no-renames >"$PATCH"
   tail -n 80 "$log" >"$PATCH.log"
   echo "$status" >"$PATCH.status"
   echo "empty=false" >>"$GITHUB_OUTPUT"

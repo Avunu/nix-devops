@@ -5,6 +5,7 @@
 # Environment: PATCH, PUSH_TOKEN, GH_TOKEN, GH_REPO, BRANCH, HEAD_SHA, COMMIT_MESSAGE,
 # DISPATCH, RUN_URL; RUNNER_TEMP and GITHUB_OUTPUT from the runner.
 set -euo pipefail
+shopt -s extglob
 
 if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
   echo "::error title=pre-commit-autofix::the checkout is not the pull request's head $HEAD_SHA"
@@ -18,17 +19,20 @@ if [ "$(git log -1 --format=%ae)" = "$bot" ] && [ "$(git log -1 --format=%s)" = 
   exit 0
 fi
 
-# Modified files only, never their mode, and nothing under .github.
+# What autofix.sh stages: tracked files changed, made executable or not, or deleted. No new
+# files, symlinks or submodules, and nothing under .github.
 git apply --index "$PATCH"
 git diff --cached --no-renames --raw -z HEAD >"$RUNNER_TEMP/index.raw"
 bad=0
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   read -r old new _ _ state <<<"${meta#:}"
-  if [ "$state" != M ] || [ "$old" != "$new" ] || { [ "$new" != 100644 ] && [ "$new" != 100755 ]; }; then
-    echo "::error title=pre-commit-autofix::refusing ${path@Q}: not a change to a file's content"
-    bad=1
-  elif [[ "/$path" == */.github/* ]]; then
-    echo "::error title=pre-commit-autofix::refusing ${path@Q}: under .github"
+  case "$state $old $new" in
+    "M 100"@(644|755)" 100"@(644|755) | "D 100"@(644|755)" 000000") why="" ;;
+    *) why="not a change or deletion of a regular file" ;;
+  esac
+  [[ "/$path" != */.github/* ]] || why="under .github"
+  if [ -n "$why" ]; then
+    echo "::error title=pre-commit-autofix::refusing ${path@Q}: $why"
     bad=1
   fi
 done <"$RUNNER_TEMP/index.raw"
