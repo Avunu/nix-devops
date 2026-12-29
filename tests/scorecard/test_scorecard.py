@@ -52,7 +52,9 @@ class TestProof(unittest.TestCase):
         self.assertEqual(outcome(text), [f"{TEST}: did not finish"])
 
     def test_the_same_name_in_another_module_is_another_test(self):
-        text = PREFIX + "odoo.addons.example_core.tests.test_x: Starting TestX.test_y ..."
+        text = (
+            PREFIX + "odoo.addons.example_core.tests.test_x: Starting TestX.test_y ..."
+        )
         self.assertEqual(outcome(text + "\n" + END), [f"{TEST}: not run"])
 
     def test_a_failure_in_one_input_is_not_overwritten_by_a_pass(self):
