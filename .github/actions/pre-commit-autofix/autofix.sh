@@ -62,7 +62,12 @@ fi
 git add --update
 # Nor a submodule's commit: a hook that moved a checkout has not fixed this repository, and
 # neither half pushes a pointer.
-mapfile -t gitlinks < <(git diff --cached --raw --no-renames | awk -F'\t' '$1 ~ /^:160000 |^:[0-7]+ 160000 /{print $2}')
+# -z: without it git quotes an unusual path, and the reset would name no such entry.
+gitlinks=()
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+  read -r old new _ <<<"${meta#:}"
+  if [ "$old" = 160000 ] || [ "$new" = 160000 ]; then gitlinks+=("$path"); fi
+done < <(git diff --cached --no-renames --raw -z)
 if [ "${#gitlinks[@]}" -gt 0 ]; then
   echo "::warning title=pre-commit-autofix::not pushing the submodule changes: ${gitlinks[*]}"
   git reset --quiet -- "${gitlinks[@]}"
