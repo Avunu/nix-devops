@@ -41,6 +41,7 @@ let
       strict = true;
       strictVariable = "STUB_NIX_STRICT_PORTS";
       relaxable = false;
+      ciVariable = "STUB_NIX_CI";
       pins = [ "web" ];
       hints = [ "Pick another offset: STUB_NIX_PORT_OFFSET=<n>." ];
       pinHints = [ "The web port is ports.base (8234)." ];
@@ -85,6 +86,10 @@ checks.eval "lib-port-lease" {
     ready = "${lib.getExe full.readyTool} /run/user/1000/devenv-0123abcd";
     hold = lib.concatStringsSep "\n" [
       "_port_lease_strict=--strict"
+      "case \"\${STUB_NIX_CI:-}\" in"
+      "  \"\" | 0 | false) ;;"
+      "  *) _port_lease_strict= ;;"
+      "esac"
       "case \"\${STUB_NIX_STRICT_PORTS:-}\" in"
       "  1 | true | yes) _port_lease_strict=--strict ;;"
       "  0 | false | no) : ;;"
@@ -114,6 +119,7 @@ checks.eval "lib-port-lease" {
       unknownPin = true;
       span = true;
       strictVariable = true;
+      ciVariable = true;
       product = true;
       idField = true;
       probePath = true;
@@ -191,6 +197,7 @@ checks.eval "lib-port-lease" {
       unknownPin = with' { pins = [ "smtp" ]; };
       span = with' { span = 0; };
       strictVariable = with' { strictVariable = "lower"; };
+      ciVariable = with' { ciVariable = "lower"; };
       product = portLease.tool {
         inherit pkgs;
         product = "Stub Nix";

@@ -155,6 +155,14 @@ rec {
   #   strictVariable  null, or a variable read when the holder starts: 1, true
   #                   or yes makes the lease strict; 0, false or no lifts
   #                   `strict` when `relaxable`
+  #   ciVariable      null, or the product's CI-mode variable (lib.ciMode's
+  #                   <P>_NIX_CI), read when the holder starts: set to anything
+  #                   but "", 0 or false, it lifts `strict`, whatever
+  #                   `relaxable` says, because a CI job's checkout is thrown
+  #                   away and nothing in it has to keep its port.
+  #                   strictVariable's 1, true or yes still makes the lease
+  #                   strict, and `pins` hold. Pass it only where the ports can
+  #                   move: not with one fixed on a command line
   #   pins            keys tried at their preferred port alone
   #   hints           lines a strict refusal ends with: how to pick other ports
   #   pinHints        lines before those when a pinned port is refused
@@ -188,6 +196,7 @@ rec {
       strict ? false,
       strictVariable ? null,
       relaxable ? true,
+      ciVariable ? null,
       pins ? [ ],
       hints ? [ ],
       pinHints ? [ ],
@@ -245,6 +254,8 @@ rec {
       fail "mk" "span ${builtins.toJSON span} is not a whole number from 1"
     else if strictVariable != null && !(matches "[A-Z_][A-Z0-9_]*" strictVariable) then
       fail "mk" "strictVariable ${builtins.toJSON strictVariable} is not an environment variable's name"
+    else if ciVariable != null && !(matches "[A-Z_][A-Z0-9_]*" ciVariable) then
+      fail "mk" "ciVariable ${builtins.toJSON ciVariable} is not an environment variable's name"
     else if runtime == "" then
       fail "mk" "runtime is empty"
     else
@@ -265,6 +276,12 @@ rec {
           }:
           lib.concatStringsSep "\n" (
             [ "_port_lease_strict=${lib.optionalString strict "--strict"}" ]
+            # Before strictVariable, which has the last word.
+            ++ lib.optional (ciVariable != null) ''
+              case "''${${ciVariable}:-}" in
+                "" | 0 | false) ;;
+                *) _port_lease_strict= ;;
+              esac''
             ++ lib.optional (strictVariable != null) ''
               case "''${${strictVariable}:-}" in
                 1 | true | yes) _port_lease_strict=--strict ;;
