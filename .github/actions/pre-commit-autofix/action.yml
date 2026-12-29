@@ -61,6 +61,12 @@ inputs:
       prek (`uv run --frozen --project tools prek`), or a wrapper that enters a Nix shell.
       The action appends `run`'s arguments to it. Empty installs the latest prek.
     default: ""
+  patch:
+    description: >-
+      A path to write the fixes to, instead of committing and pushing them: the unprivileged
+      half of a split run, whose job needs only `contents: read`. pre-commit-autofix-push
+      takes the file, and the `.log` and `.status` written beside it.
+    default: ""
   dispatch:
     description: >-
       Workflows to run on the branch after a push, one per line, each as `gh workflow run`
@@ -79,6 +85,9 @@ outputs:
   sha:
     description: The pushed commit, or empty when nothing was pushed.
     value: ${{ steps.fix.outputs.sha }}
+  empty:
+    description: With `patch`, `false` when there are fixes in it, and `true` otherwise.
+    value: ${{ steps.fix.outputs.empty }}
 
 runs:
   using: composite
@@ -101,6 +110,7 @@ runs:
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         FIXERS: ${{ inputs.fixers }}
         PREK: ${{ inputs.prek }}
+        PATCH: ${{ inputs.patch }}
         DISPATCH: ${{ inputs.dispatch }}
         PASSES: ${{ inputs.passes }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

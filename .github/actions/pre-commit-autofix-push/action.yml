@@ -1,0 +1,61 @@
+name: push pre-commit autofix
+description: >-
+  The privileged half of a split pre-commit-autofix: checks the patch an unprivileged job
+  made with `patch:`, then commits and pushes it to the pull request's branch and comments.
+
+# For a repository whose push token must not be in a job that runs its code. The caller
+# checks out the pull request's head with `persist-credentials: false`, downloads the
+# patch, and runs this; the job needs `contents: write` (unless `push-token` is an App's),
+# `actions: write` (with `dispatch`) and `pull-requests: write`, and runs on a hosted runner.
+#
+# With an App's token as `push-token` the push starts the pull request's workflows by
+# itself, and `dispatch` stays empty.
+
+inputs:
+  patch:
+    description: The patch, as pre-commit-autofix wrote it, with its `.log` and `.status` beside it.
+    required: true
+  push-token:
+    description: The token that pushes.
+    default: ${{ github.token }}
+  commit-message:
+    description: The fix commit's subject.
+    default: "style: apply the pre-commit hooks' fixes"
+  dispatch:
+    description: Workflows to run on the branch after the push, one per line, as pre-commit-autofix takes them.
+    default: ""
+
+outputs:
+  sha:
+    description: The pushed commit, or empty when nothing was pushed.
+    value: ${{ steps.push.outputs.sha }}
+
+runs:
+  using: composite
+  steps:
+    - id: push
+      shell: bash
+      env:
+        PATCH: ${{ inputs.patch }}
+        PUSH_TOKEN: ${{ inputs.push-token }}
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        BRANCH: ${{ github.event.pull_request.head.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        COMMIT_MESSAGE: ${{ inputs.commit-message }}
+        DISPATCH: ${{ inputs.dispatch }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/apply.sh"
+
+    - if: steps.push.outputs.sha != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        MARKER: pre-commit-autofix
+        BODY_FILE: ${{ runner.temp }}/pre-commit-autofix.md
+        MODE: upsert
+        PR: ${{ github.event.pull_request.number }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/../sticky-comment/sticky-comment.sh"
