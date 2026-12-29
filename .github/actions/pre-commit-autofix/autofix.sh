@@ -2,7 +2,7 @@
 # Runs the prek hooks, and commits and pushes what they rewrote (action.yml).
 #
 # Environment: GH_TOKEN, GH_REPO, EVENT_NAME, BRANCH, HEAD_SHA, HEAD_REPO, PR,
-# COMMIT_MESSAGE, FIXERS, DISPATCH, PASSES, RUN_URL; RUNNER_TEMP and GITHUB_OUTPUT from
+# COMMIT_MESSAGE, FIXERS, PREK, DISPATCH, PASSES, RUN_URL; RUNNER_TEMP and GITHUB_OUTPUT from
 # the runner.
 # Writes `sha` (empty when nothing was pushed) to GITHUB_OUTPUT, and the comment's body
 # to $RUNNER_TEMP/pre-commit-autofix.md.
@@ -36,7 +36,8 @@ log="$RUNNER_TEMP/pre-commit-autofix.log"
 status=1
 for ((pass = 1; pass <= PASSES; pass++)); do
   before="$(git diff | sha256sum)"
-  if prek run --all-files --color=never >"$log" 2>&1; then
+  # bash -c: the caller's command is a command line, not one word.
+  if bash -c "${PREK:-prek} run --all-files --color=never" >"$log" 2>&1; then
     status=0
     break
   fi

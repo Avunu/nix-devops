@@ -55,6 +55,12 @@ inputs:
       Commands to run before the hooks, one per line: fixers the hooks do not run, such
       as `nix fmt`. The runner must have what they need.
     default: ""
+  prek:
+    description: >-
+      The command that runs prek, for hooks that need the caller's own toolchain: a locked
+      prek (`uv run --frozen --project tools prek`), or a wrapper that enters a Nix shell.
+      The action appends `run`'s arguments to it. Empty installs the latest prek.
+    default: ""
   dispatch:
     description: >-
       Workflows to run on the branch after a push, one per line, each as `gh workflow run`
@@ -78,6 +84,7 @@ runs:
   using: composite
   steps:
     - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+      if: inputs.prek == ''
       with:
         install-only: "true"
 
@@ -93,6 +100,7 @@ runs:
         PR: ${{ github.event.pull_request.number }}
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         FIXERS: ${{ inputs.fixers }}
+        PREK: ${{ inputs.prek }}
         DISPATCH: ${{ inputs.dispatch }}
         PASSES: ${{ inputs.passes }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
