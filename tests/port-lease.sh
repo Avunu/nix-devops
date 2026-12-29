@@ -2,7 +2,7 @@
 # lib.portLease over real sockets on loopback (python/port_lease.py): twenty
 # holders started at once on one preferred port all get their own; the holder
 # snippet lib.portLease.mk builds, run from two shells at once, leases two
-# ports; a holder killed with SIGKILL frees its port and its ports.json stops
+# ports; one that may not move does so in CI mode only; a holder killed with SIGKILL frees its port and its ports.json stops
 # counting, and the next holder on that runtime reclaims it; strict refuses and
 # names the holder and the product's hints; a port held outside the product is
 # skipped; ports.json, the rendered template, `ready`, `show`, `who` and the
@@ -13,12 +13,13 @@
 # directory is searched.
 #
 #   port-lease.sh <python> <base port> <product> <tool> <ready tool>
-#                 <ports command> <snippet A> <snippet B>
+#                 <ports command> <snippet A> <snippet B> <snippet C>
 #
 # The snippets are lib.portLease.mk's `hold { exec = true; }` for runtimes
-# `snippet-a` and `snippet-b`, relative, so they run in this script's work
-# directory; both prefer <base port> + 400 and are strict unless
-# <P>_STRICT_PORTS=0.
+# `snippet-a`, `snippet-b` and `snippet-c`, relative, so they run in this
+# script's work directory; all prefer <base port> + 400 and are strict. A and
+# B move when <P>_STRICT_PORTS=0; C is not relaxable, and moves in CI mode
+# (<P>_CI, its ciVariable).
 set -euo pipefail
 
 PY="$1"
@@ -29,6 +30,7 @@ READY="$5"
 PORTS="$6"
 SNIPPET_A="$7"
 SNIPPET_B="$8"
+SNIPPET_C="$9"
 ENV="$(tr 'a-z-' 'A-Z_' <<< "$PRODUCT")"
 WORK="$(mktemp -d)"
 pids=()
@@ -279,6 +281,27 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(600)' "$BASE" &
   (cd "$WORK" && "$PORTS" --path) | grep -qx "snippet-a/$PRODUCT/ports.json" || fail "$mode: $PRODUCT-ports --path"
   ok "$mode: $PRODUCT-ports who and --path"
 
+  # A lease that may not move (not relaxable), with snippet-a still holding its
+  # port: refused outside CI mode, whatever <P>_STRICT_PORTS=0 says, and in CI
+  # mode when <P>_STRICT_PORTS=1 asks for strict; moved past in CI mode.
+  local vars
+  for vars in "" "$CI_ENV=" "$CI_ENV=0" "$CI_ENV=false" "$STRICT_ENV=0" "$CI_ENV=1 $STRICT_ENV=1"; do
+    rc=0
+    # shellcheck disable=SC2086 # the assignments are words
+    (cd "$WORK" && env $vars bash -c "$(cat "$SNIPPET_C")") > "$WORK/snippet-c.log" 2>&1 || rc=$?
+    [ "$rc" = 1 ] && grep -q "already in use: web=127.0.0.1:$((BASE + 400))" "$WORK/snippet-c.log" \
+      || fail "$mode: not relaxable, [$vars]: $rc $(cat "$WORK/snippet-c.log")"
+  done
+  ok "$mode: a lease that may not move refuses outside CI mode, and in it with $STRICT_ENV=1"
+  (cd "$WORK" && env "$CI_ENV=1" bash -c "$(cat "$SNIPPET_C")" > snippet-c.log 2>&1) &
+  pids+=("$!")
+  up_at "$WORK/snippet-c" || fail "$mode: snippet-c in CI mode: $(cat "$WORK/snippet-c.log")"
+  local c
+  c="$(jq -r .web "$WORK/snippet-c/$PRODUCT/ports.json")"
+  [ "$c" -gt "$((BASE + 400))" ] && [ "$(jq -r .moved.web "$WORK/snippet-c/$PRODUCT/ports.json")" = "$((BASE + 400))" ] \
+    || fail "$mode: snippet-c in CI mode leased $c"
+  ok "$mode: in CI mode it moves past the held port ($c)"
+
   for p in "${pids[@]}"; do kill -9 "$p" 2> /dev/null || true; done
   for p in "${pids[@]}"; do wait "$p" 2> /dev/null || true; done
   pids=()
@@ -301,6 +324,7 @@ rc=0
 ok "isolated: the tool searches neither PYTHONPATH nor the working directory"
 
 STRICT_ENV="${ENV}_STRICT_PORTS"
+CI_ENV="${ENV}_CI"
 if [ "$(uname -s)" = Linux ]; then
   export "${ENV}_PORT_LEASE_BACKEND=abstract"
   run abstract

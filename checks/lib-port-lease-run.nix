@@ -17,7 +17,7 @@ let
     probePath = "/__stub/id";
   };
   lease =
-    runtime:
+    runtime: extra:
     self.lib.portLease.mk (
       options
       // {
@@ -35,9 +35,15 @@ let
         strict = true;
         strictVariable = "STUB_NIX_STRICT_PORTS";
       }
+      // extra
     );
-  a = lease "snippet-a";
-  b = lease "snippet-b";
+  a = lease "snippet-a" { };
+  b = lease "snippet-b" { };
+  # A committed port, as frappe-nix's bench mode has: only CI mode moves it.
+  c = lease "snippet-c" {
+    relaxable = false;
+    ciVariable = "STUB_NIX_CI";
+  };
   snippet = name: l: pkgs.writeText "stub-nix-hold-${name}" (l.hold { exec = true; });
 in
 checks.script "lib-port-lease-run"
@@ -51,5 +57,5 @@ checks.script "lib-port-lease-run"
   ''
     bash ${../tests/port-lease.sh} ${lib.getExe pkgs.python3Minimal} ${toString base} stub-nix \
       ${lib.getExe a.tool} ${lib.getExe a.readyTool} ${lib.getExe a.command} \
-      ${snippet "a" a} ${snippet "b" b} 2>&1 | tee "$out"
+      ${snippet "a" a} ${snippet "b" b} ${snippet "c" c} 2>&1 | tee "$out"
   ''
