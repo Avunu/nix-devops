@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/Avunu/nix-devops/compare/v1.28.0...v1.29.0) (2026-12-30)
+
+
+### Features
+
+* **standards:** {description} placeholder for the repository About text ([#188](https://github.com/Avunu/nix-devops/issues/188)) ([76837d4](https://github.com/Avunu/nix-devops/commit/76837d456de96a08263fe29b3b717f6621834941))
+
 ## [1.28.0](https://github.com/Avunu/nix-devops/compare/v1.27.1...v1.28.0) (2026-12-29)
 
 
