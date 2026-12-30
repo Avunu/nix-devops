@@ -190,6 +190,7 @@ def values(
     gates: Sequence[str],
     documentation: str = "",
     release_branch: str = "",
+    description: str = "",
 ) -> dict[str, Any]:
     """The placeholder values of a checkout's resolved configuration (DESIGN §7.3).
 
@@ -221,6 +222,7 @@ def values(
         "tag_prefix": prefix,
         "tag_pattern": f"refs/tags/{prefix}*" if prefix else "refs/tags/[0-9]*",
         "documentation": documentation,
+        "description": description,
         "release_pattern": flow.release_pattern if flow is not None else "",
         "release_label": flow.release_label if flow is not None else "",
         "integration_bypass": copy.deepcopy(release_bypass) if bump_push else [],
@@ -270,6 +272,8 @@ def _settings(
         repository.pop("has_projects", None)
     if not vals.get("documentation"):
         repository.pop("homepage", None)
+    if not vals.get("description"):
+        repository.pop("description", None)
     if not rp.get("secret-scanning", True):
         repository.pop("security_and_analysis", None)
     return Policy(
@@ -327,10 +331,13 @@ def for_target(
     phase: str,
     release_branch: str,
     documentation: str = "",
+    description: str = "",
     overrides: Path | None = None,
 ) -> Policy:
     """The built-in (or org-overridden) policy for a checkout (DESIGN §7.3)."""
-    vals = values(product, cfg, modules, gates, documentation, release_branch)
+    vals = values(
+        product, cfg, modules, gates, documentation, release_branch, description
+    )
     policy = _settings(
         product,
         read_file(product, SETTINGS, overrides=overrides),

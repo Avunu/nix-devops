@@ -352,7 +352,8 @@ def a3(a: Audit) -> tuple[str, str]:
     out = apply_cmd.Outcome(a.r)
     phase = "full" if a.t.opted_in else "provisional"
     documentation = apply_cmd.documentation_url(product, a.t)
-    policy = apply_cmd.plan_policy(product, a.t, phase, documentation)
+    description = apply_cmd.description_text(product, a.t)
+    policy = apply_cmd.plan_policy(product, a.t, phase, documentation, description)
     apply_cmd.apply_settings(out, a.r, policy, True)
     if info(a).get("private") or a.t.private:
         detail = "rulesets n/a (private)"

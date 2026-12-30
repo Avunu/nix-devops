@@ -163,7 +163,11 @@ def normalise(ruleset: dict, like: dict | None = None) -> dict:
 
 
 def plan_policy(
-    product: Product, t: targets.Target, phase: str, documentation: str
+    product: Product,
+    t: targets.Target,
+    phase: str,
+    documentation: str,
+    description: str = "",
 ) -> repo_policy.Policy:
     return repo_policy.for_target(
         product,
@@ -173,6 +177,7 @@ def plan_policy(
         phase=phase,
         release_branch=t.release_branch if t.opted_in else "",
         documentation=documentation,
+        description=description,
         overrides=(t.profile_dir / "templates") if t.profile_dir else None,
     )
 
@@ -180,6 +185,11 @@ def plan_policy(
 def documentation_url(product: Product, t: targets.Target) -> str:
     """``{documentation}``: ``hooks.documentation_url`` (default: the fleet entry's)."""
     return product.hooks.documentation_url(t) or ""
+
+
+def description_text(product: Product, t: targets.Target) -> str:
+    """``{description}``: ``hooks.description`` (default: the fleet entry's)."""
+    return product.hooks.description(t) or ""
 
 
 def _write(
@@ -413,7 +423,13 @@ def apply_one(
             f"{r} has no {table} yet: only --phase provisional applies until it opts in"
         )
         return out
-    policy = plan_policy(product, t, args.phase, documentation_url(product, t))
+    policy = plan_policy(
+        product,
+        t,
+        args.phase,
+        documentation_url(product, t),
+        description_text(product, t),
+    )
     if not args.rulesets_only:
         if "default_branch" in policy.repository:
             ensure_integration_branch(
@@ -426,7 +442,11 @@ def apply_one(
                 product, r, targets.on_line(entry, branch), fleet, args.profile
             )
             further = plan_policy(
-                product, line, args.phase, documentation_url(product, line)
+                product,
+                line,
+                args.phase,
+                documentation_url(product, line),
+                description_text(product, line),
             )
             names = {rs["name"] for rs in policy.rulesets}
             policy.rulesets += [

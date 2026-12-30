@@ -306,6 +306,21 @@ class TestRepoApply(RepoCase):
         diff = json.loads(out)["changes"][0]["diff"]
         self.assertEqual(diff, {"homepage": [None, "https://docs.example.org/unit/"]})
 
+    def test_description_comes_from_the_hook(self):
+        self.unit()
+        product = dataclasses.replace(
+            STUB,
+            hooks=dataclasses.replace(
+                STUB.hooks, description=lambda t: "A short tagline for the unit"
+            ),
+        )
+        routes = matching_routes(self.policy())
+        self.gh.routes.update(routes)
+        code, out, err = run_cli(product, "repo", "apply", R, "--dry-run")
+        self.assertEqual(code, 0, err)
+        diff = json.loads(out)["changes"][0]["diff"]
+        self.assertEqual(diff, {"description": [None, "A short tagline for the unit"]})
+
     def test_policy_dir_reads_a_profile_repository_layout(self):
         d = self.tmp / "repo-policy"
         d.mkdir()

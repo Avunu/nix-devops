@@ -528,6 +528,8 @@ class Hooks:
     documentation_url: Callable[[Target], str] = lambda t: t.entry.get(
         "documentation", ""
     )
+    # {description}: the repository's one-line About text (empty: left as it is)
+    description: Callable[[Target], str] = lambda t: t.entry.get("description", "")
     # None → engine.install_spec at the locked rev
     tool_spec: Callable[[Audit], str | None] | None = None
     repo_policy_values: Callable[
