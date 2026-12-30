@@ -477,6 +477,7 @@ class Hooks:
     write_fixture: Callable[[Path, str, Fixture, str], None] | None = None  # profile validate's throwaway checkout
     fleet_table: Callable[[str, Mapping[str, Any], str], dict[str, Any]] = lambda repo, entry, ref: {}  # app layer for a not-opted-in target
     documentation_url: Callable[[Target], str] = lambda t: t.entry.get("documentation", "")  # {documentation}
+    description: Callable[[Target], str] = lambda t: t.entry.get("description", "")  # {description}: the About text; empty leaves it
     tool_spec: Callable[[Audit], str | None] | None = None  # None → engine.install_spec at the locked rev
     repo_policy_values: Callable[[Mapping, Mapping, Sequence[str]], Mapping[str, Any]] = lambda cfg, modules, gates: {}
     rulesets: Callable[[Mapping, Mapping, str, str], list[str]] | None = None  # None → core selection (§7.3)
@@ -1624,7 +1625,7 @@ rollout and pushes nothing. A repository it skips (another author's branch) stil
 
 | Placeholders | Source |
 |---|---|
-| `integration_branch`, `merge_methods`, `required_approvals`, `require_code_owner_review`, `require_thread_resolution`, `delete_branch_on_merge`, `required_checks`, `release_bypass`, `tag_prefix`, `tag_pattern`, `documentation` | frappe |
+| `integration_branch`, `merge_methods`, `required_approvals`, `require_code_owner_review`, `require_thread_resolution`, `delete_branch_on_merge`, `required_checks`, `release_bypass`, `tag_prefix`, `tag_pattern`, `documentation`, `description` | frappe |
 | `release_pattern`, `release_label` | `Branching` of `releases.branching` |
 | `integration_bypass` | `bypass_actors(release_bypass)` when `releases` is on and the `Branching.flow` is `post-merge-bump`, else `[]` |
 | `strict_checks` | default `false` |

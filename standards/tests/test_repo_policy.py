@@ -344,6 +344,26 @@ class TestRepoPolicy(unittest.TestCase):
             [],
         )
 
+    def test_description_is_the_hooks_text_and_is_left_alone_when_empty(self):
+        c, m = cfg()
+        with_text = repo_policy.for_target(
+            STUB,
+            c,
+            m,
+            ALL_GATES,
+            phase="full",
+            release_branch="",
+            description="A short tagline for the unit",
+        )
+        self.assertEqual(
+            with_text.repository["description"], "A short tagline for the unit"
+        )
+        # Empty means the repository keeps the About text it has: no key, no change.
+        without = repo_policy.for_target(
+            STUB, c, m, ALL_GATES, phase="full", release_branch=""
+        )
+        self.assertNotIn("description", without.repository)
+
     def test_org_override(self):
         with tempfile.TemporaryDirectory() as d:
             over = Path(d) / "repo-policy" / "rulesets"
