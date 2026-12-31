@@ -35,7 +35,7 @@ Sanitized copies of a production database, for the people in a project's group: 
 | --- | --- |
 | `lib.devData.module` | python/dev_data.py, the client, for a product that imports it in-process: `sign_in(url, project)` opens the browser and waits on a loopback port, and the session it returns lists the copies and fetches one, checked against its SHA-256. |
 | `lib.devData.command { pkgs, label, python ? … }` | The client as a command: `<label>-dev-data {list,fetch} URL PROJECT [--at …] [--dest …] [--port …]`. |
-| `lib.devData.server { pkgs, python ? … }` | `dev-data-server CONFIG.json` (python/dev_data_server.py): the service, on a loopback port behind a tunnel. It is the provider's confidential client, lets in the members of `projects.<name>.groups` by the ID token's `groups`, and decrypts each copy as it streams it, from an rclone path that holds only age files. |
+| `lib.devData.server { pkgs, python ? … }` | `dev-data-server CONFIG.json` (python/dev_data_server.py): the service, on a loopback port behind a tunnel. It is the confidential client of any OpenID Connect provider, found by its issuer, lets in the members of `projects.<name>.groups` by the ID token's groups (`groups_claim`, `scopes`), and decrypts each copy as it streams it, from an rclone path that holds only age files. |
 | `lib.devData.check` | The two against each other, with a stub provider. |
 
 ## devguard

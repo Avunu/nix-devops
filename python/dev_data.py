@@ -149,17 +149,20 @@ class Session:
         folder = Path(dest) / re.sub(
             r"[^A-Za-z0-9._-]", "_", f"dev-data-{self.project}"
         )
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        folder.chmod(0o700)
         path = folder / f"{copy.name}.{copy.suffix}"
-        if use_cache and path.is_file() and _sha256(path) == copy.sha256:
-            say(f"cached  {path.name}")
-        else:
-            say(f"fetch   {path.name} ({copy.size / 1e6:.1f} MB)")
-            self._download(copy, path)
-        old = sorted(p for p in folder.iterdir() if p != path)
-        for stale in old[: max(len(old) - keep + 1, 0)]:
-            stale.unlink()
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            folder.chmod(0o700)
+            if use_cache and path.is_file() and _sha256(path) == copy.sha256:
+                say(f"cached  {path.name}")
+            else:
+                say(f"fetch   {path.name} ({copy.size / 1e6:.1f} MB)")
+                self._download(copy, path)
+            old = sorted(p for p in folder.iterdir() if p != path)
+            for stale in old[: max(len(old) - keep + 1, 0)]:
+                stale.unlink()
+        except OSError as exc:
+            raise DevDataError(f"cannot keep the copy in {folder}: {exc}") from None
         return path
 
     def _download(self, copy: Copy, path: Path) -> None:

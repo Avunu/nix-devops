@@ -11,15 +11,25 @@ protocol. Standard library only; rclone reads the bucket and age decrypts.
     POST /v1/sign-out
     GET  /healthz
 
+Any OpenID Connect provider will do. It is found by its issuer (OpenID Connect
+Discovery), and must put the user's groups in the ID token, as a list of
+strings.
+
 Who may have a project's copies is `projects.<project>.groups`: a user in any
-one of them, by the `groups` claim of the ID token. A token is for one project.
-Codes and tokens are in memory, so a restart ends every session, and one
-instance runs.
+one of them when they sign in. A token is for one project, and good until it
+expires. Codes and tokens are in memory, so a restart ends every session, and
+one instance runs. A sign-in under way is in the browser's cookie, not here:
+anyone may begin one, and beginning many takes nothing from anybody.
 
 The configuration is a JSON file:
 
-    listen_port, url, issuer, authorize_url, token_url, client_id,
-    client_secret_file, identity_file,
+    listen_port, url,
+    issuer            exactly as the provider's ID tokens give it
+    client_id, client_secret_file
+    groups_claim      the claim with the user's groups (default "groups")
+    scopes            what is asked for (default ["openid", "profile"]); some
+                      providers give the groups only for one more
+    identity_file     the age identity that opens the copies
     source            an rclone path holding <project>/<object>
     s3                {endpoint, region, access_key_file, secret_key_file}, or
                       null when `source` is a directory
@@ -59,8 +69,11 @@ _PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 SIGN_IN_SECONDS = 600
 CODE_SECONDS = 60
 TOKEN_SECONDS = 900
+LISTING_SECONDS = 60
 DOWNLOADS = 4
 COOKIE = "__Host-dev-data"
+SCOPES = ("openid", "profile")
+_AGENT = "nix-devops-dev-data-server/1"
 _CHUNK = 1 << 18
 
 
@@ -116,7 +129,8 @@ class Service:
         self.projects: dict[str, dict] = config["projects"]
         self.client_secret = Path(config["client_secret_file"]).read_text().strip()
         self.redirect_uri = config["url"].rstrip("/") + "/callback"
-        self.pending = Expiring(SIGN_IN_SECONDS)
+        self._sign_in_key = secrets.token_bytes(32)
+        self._endpoints: tuple[str, str] | None = None
         self.codes = Expiring(CODE_SECONDS)
         self.tokens = Expiring(TOKEN_SECONDS)
         self.downloads = threading.BoundedSemaphore(DOWNLOADS)
@@ -137,7 +151,48 @@ class Service:
                 .strip(),
             }
 
+    # ── the provider ─────────────────────────────────────────────────────
+    def endpoints(self) -> tuple[str, str]:
+        """Where the provider authorizes and gives tokens, by its own word."""
+        if self._endpoints is None:
+            issuer = self.config["issuer"]
+            request = urllib.request.Request(
+                issuer.rstrip("/") + "/.well-known/openid-configuration",
+                headers={"Accept": "application/json", "User-Agent": _AGENT},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=30) as answer:
+                    said = json.loads(answer.read(1 << 20))
+                if said["issuer"] != issuer:
+                    raise ValueError(f"it calls itself {said['issuer']!r}")
+                found = (said["authorization_endpoint"], said["token_endpoint"])
+                # The ID token is believed because of whom it was fetched from.
+                scheme = urllib.parse.urlsplit(issuer).scheme + "://"
+                if not all(url.startswith(("https://", scheme)) for url in found):
+                    raise ValueError("an endpoint is not https")
+            except Exception as exc:  # noqa: BLE001 - whatever went wrong, ask again next time
+                log("provider not found", error=f"{type(exc).__name__}: {exc}"[:500])
+                raise Refused(
+                    502, "The identity provider does not answer. Try again in a minute."
+                ) from None
+            self._endpoints = found
+        return self._endpoints
+
     # ── sign-in ──────────────────────────────────────────────────────────
+    def _mac(self, purpose: str, value: str) -> str:
+        mac = hmac.digest(self._sign_in_key, f"{purpose}:{value}".encode(), "sha256")
+        return base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+
+    def _seal(self, sign_in: dict) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(sign_in).encode()).decode()
+        return f"{body}.{self._mac('cookie', body)}"
+
+    def _unseal(self, cookie: str) -> dict | None:
+        body, _, mac = cookie.partition(".")
+        if not hmac.compare_digest(mac.encode(), self._mac("cookie", body).encode()):
+            return None
+        return json.loads(base64.urlsafe_b64decode(body))
+
     def begin(self, query: dict[str, str]) -> tuple[str, str]:
         """(where to send the browser, its cookie)."""
         port = query.get("port", "")
@@ -154,37 +209,38 @@ class Service:
             "port": int(port),
             "challenge": query["challenge"],
             "state": query["state"],
-            "nonce": secrets.token_urlsafe(24),
-            "verifier": secrets.token_urlsafe(48),
+            "id": secrets.token_urlsafe(32),
+            "until": time.monotonic() + SIGN_IN_SECONDS,
         }
-        cookie = self.pending.add(sign_in)
+        authorize, _ = self.endpoints()
         return (
-            self.config["authorize_url"]
-            + "?"
+            authorize
+            + ("&" if "?" in authorize else "?")
             + urllib.parse.urlencode(
                 {
                     "response_type": "code",
                     "client_id": self.config["client_id"],
                     "redirect_uri": self.redirect_uri,
-                    "scope": "openid profile",
-                    "state": cookie,
-                    "nonce": sign_in["nonce"],
-                    "code_challenge": s256(sign_in["verifier"]),
+                    "scope": " ".join(self.config.get("scopes", SCOPES)),
+                    "state": sign_in["id"],
+                    "nonce": self._mac("nonce", sign_in["id"]),
+                    "code_challenge": s256(self._mac("verifier", sign_in["id"])),
                     "code_challenge_method": "S256",
                 }
             ),
-            cookie,
+            self._seal(sign_in),
         )
 
     def finish(self, query: dict[str, str], cookie: str) -> str:
         """Where to send the browser: the command's loopback port."""
-        state = query.get("state", "")
         # The browser that began is the one that ends: another's callback
-        # address does nothing here.
-        if not cookie or not hmac.compare_digest(state.encode(), cookie.encode()):
+        # address does nothing here. The provider's code works once, so this does.
+        sign_in = self._unseal(cookie)
+        if sign_in is None or not hmac.compare_digest(
+            query.get("state", "").encode(), sign_in["id"].encode()
+        ):
             raise Refused(400, "This sign-in was not started in this browser.")
-        sign_in = self.pending.get(state, take=True)
-        if sign_in is None:
+        if sign_in["until"] < time.monotonic():
             raise Refused(400, "This sign-in has ended. Run the command again.")
 
         def back(**fields: str) -> str:
@@ -202,7 +258,7 @@ class Service:
             log("sign-in failed", project=project, error=f"{type(exc).__name__}: {exc}")
             return back(error="sign_in_failed")
         user = str(claims.get("preferred_username") or claims["sub"])
-        groups = claims.get("groups")
+        groups = claims.get(self.config.get("groups_claim", "groups"))
         allowed = set(self.projects.get(project, {}).get("groups", ()))
         if not isinstance(groups, list) or not allowed & {str(g) for g in groups}:
             log("refused", project=project, user=user)
@@ -225,19 +281,19 @@ class Service:
             for v in (self.config["client_id"], self.client_secret)
         )
         request = urllib.request.Request(
-            self.config["token_url"],
+            self.endpoints()[1],
             data=urllib.parse.urlencode(
                 {
                     "grant_type": "authorization_code",
                     "code": code,
                     "redirect_uri": self.redirect_uri,
-                    "code_verifier": sign_in["verifier"],
+                    "code_verifier": self._mac("verifier", sign_in["id"]),
                 }
             ).encode(),
             headers={
                 "Authorization": "Basic " + base64.b64encode(basic.encode()).decode(),
                 "Accept": "application/json",
-                "User-Agent": "nix-devops-dev-data-server/1",
+                "User-Agent": _AGENT,
             },
         )
         with urllib.request.urlopen(request, timeout=30) as answer:
@@ -253,7 +309,9 @@ class Service:
             raise ValueError("another issuer")
         if audience != [self.config["client_id"]]:
             raise ValueError("another audience")
-        if not hmac.compare_digest(str(claims["nonce"]), sign_in["nonce"]):
+        if not hmac.compare_digest(
+            str(claims["nonce"]), self._mac("nonce", sign_in["id"])
+        ):
             raise ValueError("another nonce")
         if float(claims["exp"]) < time.time() - 60:
             raise ValueError("expired")
@@ -282,14 +340,18 @@ class Service:
 
     def copies(self, project: str) -> dict[str, dict]:
         """name -> {object, name, size, sha256, suffix}"""
-        done = subprocess.run(
-            [self.config["rclone"], "lsf", "--files-only", self._folder(project)],
-            env=self.rclone_env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
+        try:
+            done = subprocess.run(
+                [self.config["rclone"], "lsf", "--files-only", self._folder(project)],
+                env=self.rclone_env,
+                capture_output=True,
+                text=True,
+                timeout=LISTING_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            log("listing failed", project=project, error="timed out")
+            raise Refused(502, "the copies cannot be listed just now") from None
         if done.returncode == 3:  # no such directory: none yet
             return {}
         if done.returncode != 0:
@@ -470,25 +532,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def _copy_headers(self, copy: dict) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(copy["size"]))
+        self._common()
+        self.end_headers()
+
     def download(self, name: str) -> None:
         service = self.server.service
         _, held = self.bearer()
         copy = service.copies(held["project"]).get(name)
         if copy is None:
             raise Refused(404, "there is no such copy")
+        if self.command == "HEAD":  # nothing is handed out, so nothing is logged
+            self._copy_headers(copy)
+            return
         if not service.downloads.acquire(blocking=False):
             raise Refused(503, "too many downloads at once; try again in a minute")
         whole = False
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(copy["size"]))
-            self._common()
-            self.end_headers()
-            if self.command != "HEAD":
-                whole = service.send(held["project"], copy, self.wfile)
-                if not whole:
-                    self.close_connection = True
+            self._copy_headers(copy)
+            whole = service.send(held["project"], copy, self.wfile)
+            if not whole:
+                self.close_connection = True
         finally:
             service.downloads.release()
             log(

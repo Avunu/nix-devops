@@ -35,15 +35,29 @@ def serve(server) -> None:
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
-    """authentik, for one user at a time: `claims` is laid over the ID token."""
+    """An OpenID provider, for one user at a time: `claims` is laid over the ID
+    token, and `discovery` over what it says of itself."""
 
     claims: ClassVar[dict] = {}
+    discovery: ClassVar[dict] = {}
     codes: ClassVar[dict] = {}
     base = ""
+    scope = ""
 
     def do_GET(self):
+        if self.path == "/.well-known/openid-configuration":
+            self.answer(
+                {
+                    "issuer": Provider.base + "/",
+                    "authorization_endpoint": Provider.base + "/authorize",
+                    "token_endpoint": Provider.base + "/token",
+                    **Provider.discovery,
+                }
+            )
+            return
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
         Provider.codes["c1"] = q
+        Provider.scope = q["scope"]
         self.send_response(302)
         self.send_header(
             "Location",
@@ -71,7 +85,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
             **Provider.claims,
         }
         payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=")
-        answer = json.dumps({"id_token": f"e30.{payload.decode()}.sig"}).encode()
+        self.answer({"id_token": f"e30.{payload.decode()}.sig"})
+
+    def answer(self, value):
+        answer = json.dumps(value).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
@@ -132,8 +149,6 @@ class DevDataTest(unittest.TestCase):
             "listen_port": 0,
             "url": "http://unset",
             "issuer": Provider.base + "/",
-            "authorize_url": Provider.base + "/authorize",
-            "token_url": Provider.base + "/token",
             "client_id": "dev-data",
             "client_secret_file": str(root / "secret"),
             "identity_file": str(root / "identity"),
@@ -170,6 +185,7 @@ class DevDataTest(unittest.TestCase):
 
     def setUp(self):
         Provider.claims = {}
+        Provider.discovery = {}
         self.events.clear()
         out = tempfile.TemporaryDirectory()
         self.addCleanup(out.cleanup)
@@ -287,12 +303,135 @@ class DevDataTest(unittest.TestCase):
                 "state": "s" * 32,
             }
         )
-        path = f"/callback?code=c1&state={cookie}"
         self.assertIn("code_challenge_method=S256", where)
-        self.assertEqual(self.status(path), 400)
-        self.assertEqual(
-            self.status(path, headers={"Cookie": f"{server_module.COOKIE}=other"}), 400
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(where).query))[
+            "state"
+        ]
+        path = f"/callback?error=x&state={state}"
+        ask = lambda value: self.status(
+            path, headers={"Cookie": f"{server_module.COOKIE}={value}"}
         )
+        self.assertEqual(self.status(path), 400)
+        body, _, mac = cookie.partition(".")
+        forged = base64.urlsafe_b64encode(
+            base64.urlsafe_b64decode(body).replace(b"5000", b"6000")
+        ).decode()
+        for bad in ("other", ".", body, f"{body}.", f"{forged}.{mac}", f"{body}.x"):
+            with self.subTest(bad=bad):
+                self.assertEqual(ask(bad), 400)
+        # Another sign-in's cookie, though good, is not this one's.
+        _, another = self.service.begin(
+            {
+                "project": "shop",
+                "port": "5000",
+                "challenge": "c" * 43,
+                "state": "s" * 32,
+            }
+        )
+        self.assertEqual(ask(another), 400)
+        self.assertEqual(ask(cookie), 302)
+        late = self.service._unseal(cookie) | {"until": time.monotonic() - 1}
+        self.assertEqual(ask(self.service._seal(late)), 400)
+
+    def test_beginning_many_ends_nobodys_sign_in(self):
+        def go(url):
+            # Begun, then a crowd, then finished.
+            real = self.service.finish
+
+            def finish(query, cookie):
+                for _ in range(1200):
+                    self.service.begin(
+                        {
+                            "project": "shop",
+                            "port": "5000",
+                            "challenge": "c" * 43,
+                            "state": "s" * 32,
+                        }
+                    )
+                return real(query, cookie)
+
+            self.service.finish = finish
+            self.addCleanup(setattr, self.service, "finish", real)
+            browse(url)
+
+        with dev_data.sign_in(self.url, "shop", browser=go, timeout=20) as session:
+            self.assertEqual(len(session.copies()), 2)
+
+    def test_the_provider_is_found_by_its_issuer(self):
+        self.addCleanup(setattr, self.service, "_endpoints", None)
+        ask = lambda: self.status(
+            "/login?"
+            + urllib.parse.urlencode(
+                {
+                    "project": "shop",
+                    "port": "5000",
+                    "challenge": "c" * 43,
+                    "state": "s" * 32,
+                }
+            )
+        )
+        for said in (
+            {"issuer": "https://elsewhere/"},
+            {"token_endpoint": "ftp://elsewhere/token"},
+            {"token_endpoint": None},
+        ):
+            with self.subTest(said=said):
+                self.service._endpoints = None
+                Provider.discovery = said
+                self.assertEqual(ask(), 502)
+        # Not remembered: the next one asks again.
+        Provider.discovery = {}
+        self.assertEqual(ask(), 302)
+
+    def test_another_providers_claim_and_scopes(self):
+        self.addCleanup(self.service.config.pop, "groups_claim", None)
+        self.addCleanup(self.service.config.pop, "scopes", None)
+        self.service.config["groups_claim"] = "https://example.com/roles"
+        self.service.config["scopes"] = ["openid", "roles"]
+        with self.assertRaisesRegex(dev_data.DevDataError, "none of the groups"):
+            self.sign_in()
+        Provider.claims = {"groups": [], "https://example.com/roles": ["dev-shop"]}
+        with self.sign_in() as session:
+            self.assertEqual(len(session.copies()), 2)
+        self.assertEqual(Provider.scope, "openid roles")
+
+    def test_a_head_request_is_not_a_download(self):
+        with self.sign_in() as session:
+            request = urllib.request.Request(
+                f"{self.url}/v1/copies/{STAMP}",
+                method="HEAD",
+                headers={"Authorization": f"Bearer {session.token}"},
+            )
+            with dev_data._opener.open(request, timeout=10) as got:
+                self.assertEqual(got.headers["Content-Length"], str(len(DATA)))
+        self.assertNotIn("download", [event for event, _ in self.events])
+
+    def test_a_listing_that_hangs(self):
+        slow = self.root / "slow"
+        slow.write_text("#!/bin/sh\nexec sleep 30\n")
+        slow.chmod(0o755)
+        with self.sign_in() as session:
+            self.addCleanup(
+                self.service.config.update, rclone=self.service.config["rclone"]
+            )
+            self.service.config["rclone"] = str(slow)
+            self.addCleanup(
+                setattr,
+                server_module,
+                "LISTING_SECONDS",
+                server_module.LISTING_SECONDS,
+            )
+            server_module.LISTING_SECONDS = 0.2
+            with self.assertRaisesRegex(dev_data.DevDataError, "cannot be listed"):
+                session.copies()
+
+    def test_a_folder_that_cannot_be_written(self):
+        blocked = self.dest / "file"
+        blocked.write_text("")
+        with self.sign_in() as session:
+            copy = dev_data.pick(session.copies())
+            with self.assertRaisesRegex(dev_data.DevDataError, "cannot keep the copy"):
+                session.fetch(copy, blocked)
 
     def test_login_takes_only_what_the_command_sends(self):
         good = {
