@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.30.0](https://github.com/Avunu/nix-devops/compare/v1.29.0...v1.30.0) (2026-12-31)
+
+
+### Features
+
+* **devenv:** pin devenv 2.5 here and run shells on its native manager ([#191](https://github.com/Avunu/nix-devops/issues/191)) ([dbe2512](https://github.com/Avunu/nix-devops/commit/dbe2512972951c128ce8df70fcb05aa9f9ec92e0))
+* lib.devData, sanitized database copies for a project's developers ([#190](https://github.com/Avunu/nix-devops/issues/190)) ([5d84c9e](https://github.com/Avunu/nix-devops/commit/5d84c9e9c0fe395762f1973b563e13d275c59628))
+
 ## [1.29.0](https://github.com/Avunu/nix-devops/compare/v1.28.0...v1.29.0) (2026-12-30)
 
 
