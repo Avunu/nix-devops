@@ -11,17 +11,21 @@ version: 2
 #
 # Commit prefixes (docs/releases.md): `fix(deps)` for what ships to the products, so a
 # bump cuts a patch release; `chore(deps)` for what only this repository runs, which
-# releases nothing. The products' flake inputs `follows` this flake's nixpkgs and
-# flake-parts, so its own flake.lock reaches no product, and their copies of
-# .pre-commit-config.yaml are compared without `rev`. The github-actions group mixes pins
+# releases nothing. devenv ships: the products have no input of their own for it, and get
+# it with a release. nixpkgs and flake-parts do not (the products' inputs replace them),
+# but an entry has one prefix, so their bump cuts a patch release too, one that changes
+# nothing for the products. The products' copies of .pre-commit-config.yaml are compared
+# without `rev`. The github-actions group mixes pins
 # that ship (the composite actions in .github/actions, and fetch-metadata in the reusable
 # dependabot-auto-merge.yml) with pins only this repository's CI runs, and an entry has one
 # prefix. It takes `fix(deps)`, so a bump of CI-only pins also cuts a patch release, one
 # that changes nothing for the products. That is accepted.
 updates:
-  # Nix flake inputs: nixpkgs and flake-parts. Dependabot reads flake.lock directly.
+  # Nix flake inputs: nixpkgs, flake-parts and devenv. Dependabot reads flake.lock directly.
   # Weekly, not daily: nixpkgs tracks nixos-unstable and moves constantly. Grouped so
-  # nixpkgs and flake-parts (whose nixpkgs-lib follows nixpkgs) move together.
+  # nixpkgs and flake-parts (whose nixpkgs-lib follows nixpkgs) move together, and devenv
+  # on its own: it moves with devenv's releases, and one that breaks the stack
+  # (checks.lib-devenv-run) waits for a person without holding nixpkgs back.
   - package-ecosystem: nix
     directory: /
     schedule:
@@ -29,8 +33,10 @@ updates:
     cooldown:
       default-days: 7
     commit-message:
-      prefix: "chore(deps)"
+      prefix: "fix(deps)"
     groups:
+      devenv:
+        patterns: ["devenv"]
       nix:
         patterns: ["*"]
 

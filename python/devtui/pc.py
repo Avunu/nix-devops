@@ -1,4 +1,7 @@
-"""process-compose's REST API over its unix socket, as devenv starts it.
+"""process-compose's REST API over its unix socket, as devenv starts it, for a
+project that keeps `process.manager.implementation = "process-compose"`. The
+stack's manager is otherwise devenv's own (native_manager.py), whose client
+has the same methods; devtui.stack.client picks one.
 
 devenv's process-compose manager listens on $PC_SOCKET_PATH
 (process.managers.process-compose.unixSocket), and that is the only
@@ -22,18 +25,12 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
+from native_manager import Error, Unavailable
+
 #: process-compose's statuses (src/types/process.go) for a process that is up,
 #: and for one on its way there.
 UP = frozenset({"Running", "Launched"})
 STARTING = frozenset({"Pending", "Launching", "Restarting", "Scheduled"})
-
-
-class Error(Exception):
-    """A request process-compose answered with an error."""
-
-
-class Unavailable(Error):
-    """Nothing is listening on the socket: the stack is not running."""
 
 
 @dataclass(frozen=True)

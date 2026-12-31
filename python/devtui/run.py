@@ -2,8 +2,8 @@
 the terminal handed over to an interactive one.
 
 A step's output goes to a file the screen tails, not to a pipe: `devenv up -D`
-leaves process-compose running in the background holding whatever it was given
-as stdout, and a pipe would then never close. The step is done when its own
+may leave the process manager running in the background holding whatever it was
+given as stdout, and a pipe would then never close. The step is done when its own
 process exits. Each runs in a session of its own, so cancelling stops what it
 started with it, and stdin is /dev/null, so the product's command line takes
 its non-interactive path (no prompt can wait for an answer nobody sees).

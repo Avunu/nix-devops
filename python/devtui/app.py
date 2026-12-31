@@ -21,8 +21,8 @@ from textual.binding import Binding, BindingType
 from textual.screen import Screen
 from textual.widgets import Footer, Header, TabbedContent, TabPane
 
-from devtui import pc, stack
 from devtui import spec as specmod
+from devtui import stack
 from devtui.commandsview import CommandsView
 from devtui.home import HomeView
 from devtui.plugin import Product, Step
@@ -74,7 +74,7 @@ class DevTui(App[int]):
         variables: Mapping[str, str] | None = None,
         *,
         vars_command: str = "",
-        client: pc.Client | None = None,
+        client: stack.Client | None = None,
         product: Product | None = None,
         only: str = "",
     ) -> None:
@@ -85,8 +85,8 @@ class DevTui(App[int]):
         self.spec: Spec = specmod.load(data, self._variables())
         self.title = self.spec.banner.title
         self.sub_title = self.spec.product
-        self.pc = client or pc.Client(
-            self.spec.stack.socket if self.spec.stack else None
+        self.manager = client or stack.client(
+            self.spec.stack.socket if self.spec.stack else ""
         )
         self.product = product if product is not None else load_plugin(self.spec)
         if only not in ONLY:
@@ -97,8 +97,8 @@ class DevTui(App[int]):
             if not self.has_store:
                 raise ValueError(f"{self.spec.product} has no store here")
             self.sub_title = f"{self.spec.product}: add {self.product.catalog().noun}s"
-        #: The stack's processes, or None when process-compose is not running.
-        self.processes: list[pc.Process] | None = None
+        #: The stack's processes, or None when it is not running.
+        self.processes: Sequence[stack.Process] | None = None
 
     # -- spec ----------------------------------------------------------------------
 
@@ -195,12 +195,12 @@ class DevTui(App[int]):
     @work(thread=True, exclusive=True, group="pc-poll")
     def _poll(self) -> None:
         try:
-            processes: list[pc.Process] | None = self.pc.processes()
-        except pc.Error:
+            processes: Sequence[stack.Process] | None = self.manager.processes()
+        except stack.Error:
             processes = None
         self.call_from_thread(self._stack_polled, processes)
 
-    def _stack_polled(self, processes: list[pc.Process] | None) -> None:
+    def _stack_polled(self, processes: Sequence[stack.Process] | None) -> None:
         was_down = self.processes is None
         self.processes = processes
         if was_down and processes is not None:
@@ -260,17 +260,17 @@ class DevTui(App[int]):
     @work(thread=True, exclusive=True, group="pc-down")
     def _down_then(self, then: Callable[[], None]) -> None:
         try:
-            self.pc.shutdown()
-        except pc.Error as exc:
+            self.manager.shutdown()
+        except stack.Error as exc:
             self.call_from_thread(self.notify, str(exc), severity="error")
             return
         deadline = time.monotonic() + 120
-        while self.pc.alive() and time.monotonic() < deadline:
+        while self.manager.alive() and time.monotonic() < deadline:
             time.sleep(0.5)
-        if self.pc.alive():
+        if self.manager.alive():
             self.call_from_thread(
                 self.notify,
-                "process-compose is still up after 2 minutes.",
+                "The process manager is still up after 2 minutes.",
                 severity="error",
             )
             return
@@ -280,10 +280,10 @@ class DevTui(App[int]):
     @work(thread=True, group="pc-restart")
     def _restart_all(self) -> None:
         try:
-            for process in self.pc.processes():
+            for process in self.manager.processes():
                 if process.running:
-                    self.pc.restart(process.name)
-        except pc.Error as exc:
+                    self.manager.restart(process.name)
+        except stack.Error as exc:
             self.call_from_thread(self.notify, str(exc), severity="error")
             return
         self.call_from_thread(self.notify, "Restarted the stack's processes.")
@@ -406,7 +406,7 @@ class DevTui(App[int]):
             )
             yield SystemCommand(
                 "Stop the stack",
-                "every process, and process-compose",
+                "every process, and their manager",
                 self.action_stack_down,
             )
             for action in self.spec.stack.actions:

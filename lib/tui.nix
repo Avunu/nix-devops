@@ -1,5 +1,5 @@
 # A development shell's TUI (docs/library.md, Development shell): the banner,
-# devenv's processes as process-compose runs them, the product's commands, and
+# devenv's processes as their manager runs them, the product's commands, and
 # a store for what the product can add. python/devtui has the Python; the spec
 # it reads is devtui.spec's, written here from Nix as the banner's is.
 #
@@ -24,8 +24,8 @@ in
 rec {
   module = devtui;
 
-  # The modules the command runs: devtui/, banner.py beside it (devtui
-  # renders the banner), and each of `plugins` ({ name, path }: a package
+  # The modules the command runs: devtui/, banner.py (devtui renders the
+  # banner) and native_manager.py (devenv's process manager) beside it, and each of `plugins` ({ name, path }: a package
   # directory, copied in as <name>/), whose module the spec's "plugin" names.
   tree =
     {
@@ -37,12 +37,20 @@ rec {
       names = map (p: p.name) plugins;
     in
     assert lib.assertMsg
-      (lib.unique names == names && !(lib.elem "devtui" names) && !(lib.elem "banner" names))
-      "lib.tui.tree: plugin names must be unique, and neither devtui nor banner: ${lib.concatStringsSep ", " names}";
+      (
+        lib.unique names == names
+        && lib.mutuallyExclusive names [
+          "devtui"
+          "banner"
+          "native_manager"
+        ]
+      )
+      "lib.tui.tree: plugin names must be unique, and none of devtui, banner and native_manager: ${lib.concatStringsSep ", " names}";
     pkgs.runCommandLocal "${name}-modules" { } ''
       mkdir -p $out
       cp -r --no-preserve=mode ${devtui} $out/devtui
       cp --no-preserve=mode ${../python/banner.py} $out/banner.py
+      cp --no-preserve=mode ${../python/native_manager.py} $out/native_manager.py
       ${lib.concatMapStrings (p: ''
         cp -rL --no-preserve=mode ${p.path} $out/${p.name}
       '') plugins}
@@ -199,8 +207,8 @@ rec {
         ;
     });
 
-  # The base's tests: the spec, the process-compose client against a fake
-  # server, the command catalogs, the store's search, and the app itself driven
+  # The base's tests: the spec, the two process managers' clients against fake
+  # servers, the command catalogs, the store's search, and the app itself driven
   # headless (textual's run_test), on every interpreter a preset names, each
   # with lib.python.textual; and the command run without a terminal. Named by
   # lib.checks.mk: <product>-<name>-check.

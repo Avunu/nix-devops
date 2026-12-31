@@ -1,4 +1,4 @@
-"""The Stack tab: devenv's processes as process-compose runs them, the
+"""The Stack tab: devenv's processes as their manager runs them, the
 selected one's log, and starting, stopping, restarting and rebuilding.
 
 The App polls the process table (DevTui.poll_stack) and calls stack_changed;
@@ -16,7 +16,7 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, RichLog, Static
 
-from devtui import pc
+from devtui import stack
 from devtui.home import DOT, stack_line
 
 if TYPE_CHECKING:
@@ -104,7 +104,7 @@ class StackView(Vertical):
                     table.update_cell(p.name, column, cell)
 
     @staticmethod
-    def _cells(p: pc.Process) -> tuple[Text | str, ...]:
+    def _cells(p: stack.Process) -> tuple[Text | str, ...]:
         colour = DOT.get(p.state, "")
         status = p.status
         if p.has_probe and p.running and p.ready:
@@ -131,8 +131,8 @@ class StackView(Vertical):
     def _fetch_log(self, name: str) -> None:
         app: DevTui = self.app  # type: ignore[assignment]
         try:
-            lines = app.pc.logs(name)
-        except pc.Error:
+            lines = app.manager.logs(name)
+        except stack.Error:
             return
         app.call_from_thread(self._show_log, name, lines)
 
@@ -162,8 +162,8 @@ class StackView(Vertical):
     def _call(self, verb: str, name: str) -> None:
         app: DevTui = self.app  # type: ignore[assignment]
         try:
-            getattr(app.pc, verb)(name)
-        except pc.Error as exc:
+            getattr(app.manager, verb)(name)
+        except stack.Error as exc:
             app.call_from_thread(app.notify, str(exc), severity="error")
             return
         app.call_from_thread(app.notify, f"{verb.capitalize()}: {name}")
