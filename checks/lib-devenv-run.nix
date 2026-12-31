@@ -109,6 +109,28 @@ let
       };
     };
 
+    # The same, lost while the stack runs. db takes a moment to close, and
+    # says so: what a manager told twice to stop does not let it do.
+    later = shell {
+      nix-devops.stack.essential = [ "ports" ];
+      processes.ports = {
+        exec = ''
+          echo "ports $$" >> "$DEVENV_ROOT/order"
+          until [ -e "$DEVENV_ROOT/lose" ]; do ${pkgs.coreutils}/bin/sleep 0.1; done
+          echo "the port went" >&2
+          exit 3
+        '';
+        restart.on = "never";
+        ready.exec = "true";
+        before = [ "devenv:processes:db" ];
+      };
+      processes.db.exec = lib.mkForce ''
+        trap '${pkgs.coreutils}/bin/sleep 2; echo "db closed" >> "$DEVENV_ROOT/order"; exit 0' TERM
+        ${pkgs.coreutils}/bin/touch "$DEVENV_ROOT/db-ready"
+        while :; do ${pkgs.coreutils}/bin/sleep 0.1; done
+      '';
+    };
+
     # A project that asks for process-compose has upstream's, untouched.
     optedOut = shell { process.manager.implementation = "process-compose"; };
   };

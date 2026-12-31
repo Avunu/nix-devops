@@ -394,6 +394,23 @@ class NativeTest(unittest.TestCase):
             dead.shutdown()
             kill.assert_not_called()
 
+    def test_shutdown_asks_once(self):
+        # A manager signalled again kills what is still closing.
+        pid = os.getpid()
+        self.assertFalse(self.client.stopping(pid))
+        with mock.patch("os.kill") as kill:
+            self.client.shutdown()
+            native_manager.Client(runtime=self.dir).shutdown()
+            kill.assert_called_once_with(pid, 15)
+            self.assertTrue(self.client.stopping(pid))
+            self.client.forget_stopped()
+            self.assertFalse(self.client.stopping(pid))
+            # One that could not be asked may be asked again.
+            kill.side_effect = PermissionError("no")
+            with self.assertRaises(native_manager.Error):
+                self.client.shutdown()
+            self.assertFalse(self.client.stopping(pid))
+
     def test_one_error(self):
         self.assertIs(pc.Error, stack.Error)
         self.assertIs(pc.Error, native_manager.Error)

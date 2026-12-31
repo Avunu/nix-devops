@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import native_manager
-from native_manager import ENDED, Client, Error, Process, Unavailable
+from native_manager import Client, Error, Process, Unavailable
 
 PREFIX = "devenv:processes:"
 
@@ -53,6 +53,15 @@ START = b"\x01"
 PUBLISH = 120
 ESSENTIAL = 120
 STOP = 120
+
+#: How an essential process is lost. Not `stopped`: someone stopped that one, or
+#: the whole stack.
+LOST = frozenset({"exited", "gave_up"})
+
+#: The one argument that makes this the watcher of a detached stack, and how
+#: often that looks, in seconds.
+WATCH = "--watch-essential"
+INTERVAL = 1.0
 
 
 @dataclass(frozen=True)
@@ -221,9 +230,12 @@ def _launch(
     with open(handle, "w") as out:
         json.dump(config, out)
     client.pid_file.unlink(missing_ok=True)
+    client.forget_stopped()
+    # Appended to, by the manager and by `_watch_detached`'s watcher.
+    log_file.write_bytes(b"")
 
     ours, theirs = socket.socketpair()
-    with ours, theirs, open(log_file, "wb") as log:
+    with ours, theirs, open(log_file, "ab") as log:
         argv = [settings.devenv, "daemon-processes", str(config_file)]
         child = subprocess.Popen(
             _scoped(settings.scope, argv),
@@ -256,7 +268,7 @@ def _launch(
 
 
 def _dead(settings: Settings, processes: Sequence[Process]) -> list[Process]:
-    return [p for p in processes if p.name in settings.essential and p.status in ENDED]
+    return [p for p in processes if p.name in settings.essential and p.status in LOST]
 
 
 def _give_up(client: Client, dead: Sequence[Process]) -> int:
@@ -282,7 +294,7 @@ def _await_essential(
         dead = _dead(settings, found)
         if dead:
             return dead
-        if all(p.status == "ready" for p in found):
+        if all(p.status in ("ready", "stopped") for p in found):
             break
         if time.monotonic() > deadline:
             say(
@@ -292,6 +304,36 @@ def _await_essential(
             break
         time.sleep(0.1)
     return []
+
+
+def _watch_detached(settings: Settings, directory: Path) -> None:
+    """Leave `watch` behind for a stack no `devenv up` follows."""
+    if not settings.essential:
+        return
+    with open(directory / "daemon.log", "ab") as log:
+        subprocess.Popen(
+            [sys.argv[0], WATCH],
+            cwd=settings.root,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
+
+
+def watch(settings: Settings, client: Client) -> int:
+    """Stop the stack when an essential process ends, as `follow` does; until
+    then, wait for it to stop. The manager itself knows of no such thing."""
+    pid = client.pid()
+    while pid is not None and client.pid() == pid and not client.stopping(pid):
+        dead: list[Process] = []
+        # Busy, or on its way down.
+        with contextlib.suppress(Error):
+            dead = _dead(settings, client.processes())
+        if dead:
+            return _give_up(client, dead)
+        time.sleep(INTERVAL)
+    return 0
 
 
 def up(settings: Settings, names: Sequence[str], *, detach: bool) -> int:
@@ -331,7 +373,14 @@ def up(settings: Settings, names: Sequence[str], *, detach: bool) -> int:
             client.start_all(launch)
 
     if detach:
-        dead = _await_essential(settings, client, launch)
+        dead: list[Process] = []
+        try:
+            dead = _await_essential(settings, client, launch)
+        finally:
+            # On Ctrl-C too, which leaves the stack running. One found running
+            # has its own, or the `devenv up` it was started by.
+            if cold and not dead:
+                _watch_detached(settings, directory)
         if dead:
             return _give_up(client, dead)
         state = "Started" if cold else "Already running"
@@ -597,6 +646,9 @@ def _without_tui(argv: Sequence[str]) -> list[str]:
 
 
 def main(argv: Sequence[str], settings_file: str) -> int:
+    if list(argv) == [WATCH]:
+        settings = Settings.load(settings_file)
+        return watch(settings, Client(runtime=settings.runtime))
     args = _parser().parse_args(_without_tui(argv))
     try:
         return _run(Settings.load(settings_file), args)

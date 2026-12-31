@@ -51,8 +51,11 @@ in
       example = [ "ports" ];
       description = ''
         Processes the stack is no use without. `devenv up -d` returns once they
-        are ready, and `devenv up` stops the whole stack, prints the log and
-        exits 1 when one of them ends.
+        are ready. When one ends, the whole stack is stopped and its log is
+        printed: by `devenv up`, which then exits 1, or after `devenv up -d`
+        into the manager's own log (`processes/daemon.log` in
+        $DEVENV_RUNTIME). One stopped by hand (`devenv processes stop`) is not
+        one that ended.
       '';
     };
 

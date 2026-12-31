@@ -292,15 +292,40 @@ class Client:
     def restart(self, name: str) -> None:
         self.request("restart", timeout=None, name=name)
 
+    def _stopping(self, pid: int) -> Path:
+        return self.path.with_name(f"stopping-{pid}")
+
+    def stopping(self, pid: int) -> bool:
+        """Whether `shutdown` has asked the manager `pid` to stop."""
+        return self._stopping(pid).exists()
+
+    def forget_stopped(self) -> None:
+        """Clear what `shutdown` left for managers that are gone."""
+        for marker in self.path.parent.glob("stopping-*"):
+            marker.unlink(missing_ok=True)
+
     def shutdown(self) -> None:
         """Ask the manager to stop every process and then itself. Returns at
-        once: `alive` (or `pid`) says when it has."""
+        once: `alive` (or `pid`) says when it has.
+
+        It is asked once, however many ask (`devenv down` in two terminals, or
+        beside a `devenv up` that saw the stack fail): a second signal has it
+        kill what has not stopped yet, a database that is closing included.
+        """
         pid = self.pid()
         if pid is None:
             return
+        marker = self._stopping(pid)
+        try:
+            marker.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            return
+        except OSError:
+            pass
         try:
             os.kill(pid, 15)
         except ProcessLookupError:
             pass
         except OSError as exc:
+            marker.unlink(missing_ok=True)
             raise Error(f"could not stop the process manager ({pid}): {exc}") from exc

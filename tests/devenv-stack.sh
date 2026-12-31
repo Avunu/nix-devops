@@ -1,7 +1,7 @@
 # The stack of a real devenv shell, driven through its `devenv`
 # (checks/lib-devenv-run.nix has the shells). Run inside the shell:
 #
-#   bash tests/devenv-stack.sh {stack,refused,lost,optedOut}
+#   bash tests/devenv-stack.sh {stack,refused,lost,later,optedOut}
 #
 # bash with errexit, pipefail and nounset; every wait has a deadline.
 set -euo pipefail
@@ -182,6 +182,64 @@ case "$scenario" in
       nothing_left || fail "$how left something running"
       ok "$how: an essential process that ends takes the stack down, and says why"
     done
+    ;;
+
+  later)
+    # Whoever started or follows the stack, it goes when `ports` does, and db
+    # closes first: it was told to stop once.
+    fresh() { rm -f order db-ready lose; }
+    unwatched() { ! alive x 'watch-essential'; }
+    closed() { nothing_left && [ "$(grep -c '^db closed$' order)" = 1 ]; }
+
+    fresh
+    devenv up -d < /dev/null 2> /dev/null
+    devenv processes wait --timeout 60 || fail "wait"
+    # Stopped or restarted on purpose is not lost.
+    devenv processes restart ports
+    until_ 30 is ports ready || fail "restart ports left it $(phase ports)"
+    devenv processes stop ports
+    sleep 3
+    is web ready || fail "stopping an essential process by hand took the stack down"
+    devenv processes start ports
+    until_ 30 is ports ready || fail "start ports left it $(phase ports)"
+    ! unwatched || fail "nothing watches a detached stack"
+    ok "an essential process stopped or restarted by hand leaves the stack up"
+
+    touch lose
+    until_ 30 nothing_left || fail "up -d: the stack outlived its essential process: $(devenv processes list)"
+    closed || fail "up -d: db did not close: $(cat order)"
+    grep -q 'the port went' "$DEVENV_RUNTIME/processes/daemon.log" || fail "up -d: daemon.log does not say why"
+    until_ 10 unwatched || fail "up -d: the watcher outlived the stack"
+    ok "up -d: an essential process that ends later takes the stack down, and daemon.log says why"
+
+    # Two that follow it, one of them its owner.
+    fresh
+    devenv up < /dev/null > fg.log 2>&1 &
+    pid=$!
+    until_ 60 grep -q 'web .*(ready)' fg.log || fail "foreground up: $(cat fg.log)"
+    devenv up < /dev/null > fg2.log 2>&1 &
+    second=$!
+    until_ 30 grep -q 'web .*(ready)' fg2.log || fail "a second foreground up: $(cat fg2.log)"
+    touch lose
+    if wait "$pid"; then fail "up: a lost stack exited 0"; fi
+    if wait "$second"; then fail "a second up: a lost stack exited 0"; fi
+    grep -q 'the port went' fg.log || fail "up does not say why: $(cat fg.log)"
+    closed || fail "two followers: db did not close: $(cat order)"
+    ok "up, followed twice: the same, and every process still closes"
+
+    # `devenv down` elsewhere is a stop, not a loss.
+    fresh
+    devenv up < /dev/null > fg.log 2>&1 &
+    pid=$!
+    until_ 60 grep -q 'web .*(ready)' fg.log || fail "foreground up: $(cat fg.log)"
+    devenv down & down=$!
+    devenv down || fail "down exited $?"
+    wait "$down" || fail "down beside another exited $?"
+    wait "$pid" || fail "up exited $? on down: $(tail -n 5 fg.log)"
+    grep -q 'The stack was stopped' fg.log || fail "up says on down: $(tail -n 5 fg.log)"
+    ! grep -q 'ended (' fg.log || fail "up took down for a loss: $(tail -n 5 fg.log)"
+    closed || fail "down twice: db did not close: $(cat order)"
+    ok "down, twice at once: up says the stack was stopped, and every process closes"
     ;;
 
   optedOut)
