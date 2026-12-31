@@ -7,6 +7,8 @@ protocol. Standard library only; rclone reads the bucket and age decrypts.
     GET  /callback?code&state                  the browser, from the provider
     POST /token {code, verifier}               -> {token, expires_in}
     GET  /v1/copies                            -> {copies: [{name, size, ...}]}
+    POST /v1/copies {}                         -> {copy} or {job}: one of now
+    GET  /v1/jobs/<job>                        -> {copy} or {job}, after a while
     GET  /v1/copies/<name>                     the copy, decrypted
     POST /v1/sign-out
     GET  /healthz
@@ -21,6 +23,13 @@ expires. Codes and tokens are in memory, so a restart ends every session, and
 one instance runs. A sign-in under way is in the browser's cookie, not here:
 anyone may begin one, and beginning many takes nothing from anybody.
 
+A copy is made when someone asks for one of now. The service cannot make it: it
+writes the project's name and a newline to the socket `make`, whose other end
+makes the copy, puts it in `source`, and only then answers with a line of JSON:
+{"name": ...}, the copy's, or {"error": ...}, a sentence for the developer. One
+is under way per project, for everyone who asks meanwhile, and one made less
+than `reuse_seconds` ago is given again. A token does not expire while it waits.
+
 The configuration is a JSON file:
 
     listen_port, url,
@@ -33,11 +42,14 @@ The configuration is a JSON file:
     source            an rclone path holding <project>/<object>
     s3                {endpoint, region, access_key_file, secret_key_file}, or
                       null when `source` is a directory
+    make              the socket to ask for a copy, or null where nothing makes
+                      them on request: the newest there is is then given
+    reuse_seconds     how old a copy still passes for one of now (default 900)
     rclone, age       the binaries
     projects          {<project>: {groups: [...]}}
 
-An object is named for its content, so the listing alone says what a complete
-download is:
+An object is named for when its data is from (UTC) and for its content, so the
+listing alone says what a complete download is:
 
     <YYYYMMDD-HHMMSS>.<size>.<sha256>.<suffix>.age
 """
@@ -51,12 +63,14 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 
 OBJECT = re.compile(
@@ -70,6 +84,10 @@ SIGN_IN_SECONDS = 600
 CODE_SECONDS = 60
 TOKEN_SECONDS = 900
 LISTING_SECONDS = 60
+REUSE_SECONDS = 900
+# Under the 100 seconds after which Cloudflare gives up on an answer.
+WAIT_SECONDS = 25
+MAKE_SECONDS = 4 * 3600
 DOWNLOADS = 4
 COOKIE = "__Host-dev-data"
 SCOPES = ("openid", "profile")
@@ -122,6 +140,40 @@ class Expiring:
                 del self._held[self._key(secret)]
         return held[1] if held and held[0] > time.monotonic() else None
 
+    def renew(self, secret: str) -> None:
+        """Its whole time again, if it has not ended."""
+        now = time.monotonic()
+        with self._lock:
+            held = self._held.get(self._key(secret))
+            if held and held[0] > now:
+                self._held[self._key(secret)] = (now + self.seconds, held[1])
+
+
+class Job:
+    """A copy being made, for everyone who waits for it."""
+
+    def __init__(self, project: str) -> None:
+        self.id = secrets.token_urlsafe(16)
+        self.project = project
+        self.began = time.monotonic()
+        self.ended: float | None = None
+        self.done = threading.Event()
+        self.copy: dict | None = None
+        self.error = "the copy could not be made"
+
+
+def age_of(name: str) -> float:
+    """How many seconds ago a copy's data is from."""
+    try:
+        made = datetime.strptime(name, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return float("inf")
+    return time.time() - made.timestamp()
+
+
+def told(copy: dict) -> dict:
+    return {k: v for k, v in copy.items() if k != "object"}
+
 
 class Service:
     def __init__(self, config: dict) -> None:
@@ -134,6 +186,8 @@ class Service:
         self.codes = Expiring(CODE_SECONDS)
         self.tokens = Expiring(TOKEN_SECONDS)
         self.downloads = threading.BoundedSemaphore(DOWNLOADS)
+        self._jobs: dict[str, Job] = {}
+        self._jobs_lock = threading.Lock()
         self.rclone_env = dict(os.environ)
         if s3 := config.get("s3"):
             self.rclone_env |= {
@@ -369,6 +423,74 @@ class Service:
                 }
         return found
 
+    def current(self, project: str, user: str) -> dict:
+        """{"copy": ...}, of now or nearly; or {"job": ...}, one being made."""
+        found = self.copies(project)
+        newest = found[max(found)] if found else None
+        within = self.config.get("reuse_seconds", REUSE_SECONDS)
+        with self._jobs_lock:
+            now = time.monotonic()
+            self._jobs = {
+                k: j
+                for k, j in self._jobs.items()
+                if j.ended is None or now - j.ended < max(within, CODE_SECONDS)
+            }
+            for job in self._jobs.values():
+                if job.project != project:
+                    continue
+                if job.ended is None:
+                    return {"job": job.id}
+                # Its data may be older than that, where making it took long.
+                if job.copy and now - job.ended < within:
+                    return {"copy": told(job.copy)}
+            if newest and (
+                age_of(newest["name"]) < within or not self.config.get("make")
+            ):
+                return {"copy": told(newest)}
+            if not self.config.get("make"):
+                raise Refused(404, "there is no copy yet")
+            job = Job(project)
+            self._jobs[job.id] = job
+        log("making", project=project, user=user)
+        threading.Thread(target=self._make, args=(job,), daemon=True).start()
+        return {"job": job.id}
+
+    def _make(self, job: Job) -> None:
+        why = ""
+        try:
+            with socket.socket(socket.AF_UNIX) as asked:
+                asked.settimeout(MAKE_SECONDS)
+                asked.connect(self.config["make"])
+                asked.sendall(f"{job.project}\n".encode())
+                with asked.makefile("rb") as answer:
+                    said = json.loads(answer.readline(4096))
+            if "name" in said:
+                job.copy = self.copies(job.project)[said["name"]]
+            else:
+                job.error = why = str(said["error"])[:500]
+        except Exception as exc:  # noqa: BLE001 - whoever waits must hear of it
+            why = f"{type(exc).__name__}: {exc}"[:500]
+        job.ended = time.monotonic()
+        job.done.set()
+        log(
+            "made" if job.copy else "making failed",
+            project=job.project,
+            seconds=round(job.ended - job.began),
+            **({"copy": job.copy["name"]} if job.copy else {"error": why}),
+        )
+
+    def wait(self, project: str, name: str) -> dict:
+        """As `current`, once the job has ended or a while has passed."""
+        with self._jobs_lock:
+            job = self._jobs.get(name)
+        if job is None or job.project != project:
+            raise Refused(404, "there is no such job")
+        if not job.done.wait(WAIT_SECONDS):
+            return {"job": job.id}
+        if job.copy is None:
+            raise Refused(502, job.error)
+        return {"copy": told(job.copy)}
+
     def send(self, project: str, copy: dict, out) -> bool:
         """The copy in clear, to OUT. False when it did not all come: what was
         sent is then short of its Content-Length, which the client sees."""
@@ -515,16 +637,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def listing() -> None:
                 _, held = self.bearer()
                 copies = service.copies(held["project"]).values()
-                self.answer_json(
-                    {
-                        "copies": [
-                            {k: v for k, v in c.items() if k != "object"}
-                            for c in copies
-                        ]
-                    }
-                )
+                self.answer_json({"copies": [told(c) for c in copies]})
 
             self.route(False, listing)
+        elif url.path.startswith("/v1/jobs/"):
+
+            def wait() -> None:
+                token, held = self.bearer()
+                try:
+                    said = service.wait(held["project"], url.path.rsplit("/", 1)[-1])
+                finally:
+                    # So that whoever waited for it has the time to fetch it.
+                    service.tokens.renew(token)
+                self.answer_json(said)
+
+            self.route(False, wait)
         elif url.path.startswith("/v1/copies/"):
             self.route(False, lambda: self.download(url.path.rsplit("/", 1)[-1]))
         else:
@@ -580,6 +707,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.answer_json({})
 
             self.route(False, sign_out)
+        elif path == "/v1/copies":
+
+            def current() -> None:
+                self.body()
+                _, held = self.bearer()
+                self.answer_json(service.current(held["project"], held["user"]))
+
+            self.route(False, current)
         else:
             self.close_connection = True
             self.answer(404, b'{"error": "nothing here"}')

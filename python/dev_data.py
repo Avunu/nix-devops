@@ -6,8 +6,11 @@ command line runs on (3.11 and up), or runs it as a command
 (`lib.devData.command` builds one).
 
     with sign_in(url, project, say=print) as session:
-        copies = session.copies()                  newest first
-        path = session.fetch(copies[0], dest_dir)
+        copy = session.current(say=print)          production as it is now
+        path = session.fetch(copy, dest_dir)
+
+`current` waits while the copy is made, which can take minutes. The ones made
+before are in `session.copies()`, and `pick` finds one by its date.
 
 `sign_in` opens the browser at the service, which sends it on to the identity
 provider, and waits on a loopback port for the one-time code that comes back.
@@ -41,6 +44,8 @@ from typing import Self
 #: Cloudflare's browser check refuses Python's own.
 USER_AGENT = "nix-devops-dev-data/1"
 SIGN_IN_SECONDS = 300
+#: How often in a row the service may be out of reach while a copy is made.
+PATIENCE = 6
 _CHUNK = 1 << 20
 
 
@@ -53,9 +58,13 @@ class DevDataError(Exception):
         self.details = details
 
 
+class Unreachable(DevDataError):
+    """No answer from the service itself: worth asking again."""
+
+
 @dataclass(frozen=True)
 class Copy:
-    """One night's copy. `name` is when it was made, YYYYMMDD-HHMMSS (UTC)."""
+    """One copy. `name` is when its data is from, YYYYMMDD-HHMMSS (UTC)."""
 
     name: str
     size: int
@@ -102,10 +111,18 @@ def _request(url: str, *, token: str | None = None, body: dict | None = None):
             message = str(json.loads(text)["error"])
         except (ValueError, KeyError, TypeError):
             message = f"HTTP {exc.code}"
+            if exc.code >= 502:  # what is in front of it says so, not the service
+                raise Unreachable(
+                    f"cannot reach the dev-data service: {message}"
+                ) from None
         raise DevDataError(f"the dev-data service refused: {message}") from None
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        raise DevDataError(f"cannot reach the dev-data service: {reason}") from None
+        raise Unreachable(f"cannot reach the dev-data service: {reason}") from None
+
+
+def _copy(said: dict) -> Copy:
+    return Copy(said["name"], int(said["size"]), said["sha256"], said["suffix"])
 
 
 @dataclass(frozen=True)
@@ -126,10 +143,36 @@ class Session:
         with _request(f"{self.url}/v1/copies", token=self.token) as answer:
             found = json.load(answer)["copies"]
         return sorted(
-            (Copy(c["name"], int(c["size"]), c["sha256"], c["suffix"]) for c in found),
+            map(_copy, found),
             key=lambda c: c.name,
             reverse=True,
         )
+
+    def current(self, *, say: Callable[[str], None] = lambda _line: None) -> Copy:
+        """A copy of production as it is now, which is made for this unless one
+        was made minutes ago. It returns when the copy is there."""
+        with _request(f"{self.url}/v1/copies", token=self.token, body={}) as answer:
+            said = json.load(answer)
+        if "job" in said:
+            say("making  a sanitized copy of production as it is now")
+        began = told = time.monotonic()
+        silent = 0
+        while "job" in said:
+            job = urllib.parse.quote(str(said["job"]), safe="")
+            try:
+                with _request(f"{self.url}/v1/jobs/{job}", token=self.token) as answer:
+                    said = json.load(answer)
+                silent = 0
+            except Unreachable:
+                # It goes on being made meanwhile.
+                silent += 1
+                if silent >= PATIENCE:
+                    raise
+                time.sleep(5)
+            if "job" in said and time.monotonic() - told >= 60:
+                told = time.monotonic()
+                say(f"        still at it, {(told - began) / 60:.0f} min")
+        return _copy(said["copy"])
 
     def fetch(
         self,
@@ -205,7 +248,7 @@ def pick(copies: Sequence[Copy], at: str | None = None) -> Copy:
     in digits with any of the usual separators."""
     if not copies:
         raise DevDataError(
-            "there is no copy yet", "One is made each night, after the backup."
+            "there is no copy yet", "One is made when you ask for no date or time."
         )
     newest = sorted(copies, key=lambda c: c.name, reverse=True)
     if not at:
@@ -347,7 +390,10 @@ def main(
     p.add_argument("mode", choices=("list", "fetch"))
     p.add_argument("url", help="the dev-data service")
     p.add_argument("project", help="the project's name there")
-    p.add_argument("--at", help="the newest copy of this date or time")
+    p.add_argument(
+        "--at",
+        help="an earlier copy, the newest of this date or time, instead of one of now",
+    )
     p.add_argument("--dest", type=Path, default=Path("."), help="download directory")
     p.add_argument("--port", type=int, default=0, help="loopback port for the sign-in")
     args = p.parse_args(list(argv))
@@ -359,12 +405,15 @@ def main(
         with sign_in(
             args.url, args.project, port=args.port, say=say, browser=browser
         ) as session:
-            copies = session.copies()
             if args.mode == "list":
-                for copy in copies:
+                for copy in session.copies():
                     print(f"{copy.name}\t{copy.size}")
+                return 0
+            if args.at:
+                copy = pick(session.copies(), args.at)
             else:
-                print(session.fetch(pick(copies, args.at), args.dest, say=say))
+                copy = session.current(say=say)
+            print(session.fetch(copy, args.dest, say=say))
     except DevDataError as exc:
         print(f"{label}: {exc.message}", *exc.details, sep="\n  ", file=sys.stderr)
         return 1
