@@ -115,6 +115,17 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual((args.detach, args.names), (True, ["web"]), flag)
         self.assertFalse(devenv_stack._parser().parse_args(["up"]).detach)
 
+    def test_tui(self):
+        with mock.patch.object(devenv_stack, "say") as say:
+            for flag in ("-t=false", "--tui=0", "-t", "--tui"):
+                kept = devenv_stack._without_tui(["up", flag, "-d", "web"])
+                self.assertEqual(kept, ["up", "-d", "web"], flag)
+            self.assertEqual(say.call_count, 4)
+            say.reset_mock()
+            for argv in (["up", "web"], ["processes", "logs", "-t"]):
+                self.assertEqual(devenv_stack._without_tui(argv), argv)
+            say.assert_not_called()
+
     def test_refused(self):
         for argv in (["up", "-x"], ["up", "--det"], ["processes"], ["nonsense"]):
             with (

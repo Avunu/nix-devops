@@ -63,8 +63,8 @@ case "$scenario" in
     nothing_left || fail "a refused start left something running"
     ok "an unknown flag and an unknown process are refused"
 
-    # Detached, by every spelling the callers use.
-    devenv up -D < /dev/null
+    # Detached, by the spelling the callers used with process-compose, and its flag.
+    devenv up -D -t=false < /dev/null
     is db ready || fail "up -D returned before its essential process was ready: $(phase db)"
     ok "up -D returns once the essential process is ready"
     devenv processes wait --timeout 60 || fail "wait"

@@ -26,6 +26,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -584,8 +585,19 @@ def _run(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _without_tui(argv: Sequence[str]) -> list[str]:
+    """`argv` without process-compose's -t and --tui, which a script with no
+    terminal passed to `devenv up` to turn its text UI off."""
+    if "up" not in argv[:2]:
+        return list(argv)
+    kept = [arg for arg in argv if not re.fullmatch(r"(-t|--tui)(=.*)?", arg)]
+    if len(kept) != len(argv):
+        say("devenv: up has no text UI to turn on or off; -t is ignored.")
+    return kept
+
+
 def main(argv: Sequence[str], settings_file: str) -> int:
-    args = _parser().parse_args(list(argv))
+    args = _parser().parse_args(_without_tui(argv))
     try:
         return _run(Settings.load(settings_file), args)
     except Error as exc:
