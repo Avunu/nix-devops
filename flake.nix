@@ -1,22 +1,34 @@
 {
   description = "Shared building blocks and conventions for frappe-nix and odoo-nix";
 
-  # nixpkgs and flake-parts only (docs/library.md, design rule 3). Products
-  # `follows` both, so adopting this flake adds one node to their lock. Anything
-  # heavier is taken as an argument from the product, never as an input here.
+  # nixpkgs, flake-parts and devenv (docs/library.md, design rule 3). Products
+  # `follows` the first two and have no devenv of their own: it is pinned here,
+  # where checks.lib-devenv-run boots a shell on it, and reaches them only with a
+  # release. Anything else heavy is taken as an argument from the product, never
+  # as an input here.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
+    # Releases only: `latest` is the tag devenv moves to each. Its own nixpkgs
+    # stays its own, which is what devenv.cachix.org has builds for.
+    devenv.url = "github:cachix/devenv/latest";
   };
 
   # This repository's own cache, public, filled by .github/workflows/cache-populate.yml.
   # Nix takes a nixConfig only from the flake it is run on.
+  # devenv's has the devenv CLI, which is otherwise compiled here, Nix included.
   nixConfig = {
-    extra-substituters = [ "https://cache.avunu.io/nix-devops" ];
-    extra-trusted-public-keys = [ "nix-devops-1:yB/UIHsKLQXLTkDUo+pIbsDj1R9gpKsjqVpR7ZHu1gE=" ];
+    extra-substituters = [
+      "https://cache.avunu.io/nix-devops"
+      "https://devenv.cachix.org"
+    ];
+    extra-trusted-public-keys = [
+      "nix-devops-1:yB/UIHsKLQXLTkDUo+pIbsDj1R9gpKsjqVpR7ZHu1gE="
+      "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
+    ];
   };
 
   outputs =
@@ -87,9 +99,11 @@
             entries ./lib
           );
 
-          # modules/<name>.nix becomes flakeModules.<name>, a flake-parts module
-          # a product imports. None ships yet.
-          flakeModules = entries ./modules;
+          # modules/<name>.nix is `{ inputs, self }: <flake-parts module>`, on this
+          # flake's inputs, and becomes flakeModules.<name>, which a product imports.
+          flakeModules = lib.mapAttrs (_: path: flake-parts.lib.importApply path { inherit inputs self; }) (
+            entries ./modules
+          );
         };
 
         perSystem =

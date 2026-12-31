@@ -17,8 +17,8 @@
 #   exports     the first thing enterShell runs: in CI mode,
 #               DEVENV_IN_DIRENV_SHELL=true and PC_TUI_ENABLED=0, which `devenv
 #               up` from a script needs (the flake-compat wrapper otherwise
-#               re-enters the shell, and process-compose's TUI has no terminal
-#               to draw on)
+#               re-enters the shell; the second is for a project on
+#               process-compose, whose TUI has no terminal to draw on)
 #   unlessCi    unlessCi <shell>: <shell> only outside CI mode
 #   banner      banner { name, details ? "", interactive }: `interactive`
 #               outside CI mode, and in it one line,

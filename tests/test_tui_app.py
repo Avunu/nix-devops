@@ -1,5 +1,5 @@
 """python/devtui's app, driven headless (textual's App.run_test): the tabs a
-spec gives, the stack against a fake process-compose, a command's form and
+spec gives, the stack against either process manager's fake, a command's form and
 the line it makes, the store's pick → confirm → run → follow-up, the spec's
 run-time values, and the TUI's own actions. And the menu run in a real
 terminal (a pty), which it leaves when that terminal is closed.
@@ -273,6 +273,65 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             await self.until(
                 pilot, lambda: any("db says hello" in line.text for line in log.lines)
             )
+
+    async def test_native_stack(self):
+        """The same tab over devenv's native manager, which the shell has when
+        neither the spec nor $PC_SOCKET_PATH names process-compose's socket."""
+        phases = {"web": "ready", "db": "stopped", "console": "not_started"}
+        calls = []
+
+        class Native(socketserver.StreamRequestHandler):
+            def handle(self):
+                line = self.rfile.readline()
+                if not line:
+                    return
+                request = json.loads(line)
+                command = request["command"]
+                answer = {"status": "ok"}
+                if command == "list":
+                    rows = [{"name": n, "phase": p} for n, p in phases.items()]
+                    answer = {"status": "process_list", "processes": rows}
+                elif command == "logs":
+                    text = f"{request['name']} says hello"
+                    answer = {"status": "process_logs", "stdout": text, "stderr": ""}
+                else:
+                    calls.append(request)
+                    if command == "start":
+                        phases.update(dict.fromkeys(request["names"], "ready"))
+                        answer = {"status": "start", "outcome": {}}
+                self.wfile.write(json.dumps(answer).encode() + b"\n")
+
+        class NativeServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+
+        (self.dir / "processes").mkdir()
+        server = NativeServer(str(self.dir / "processes" / "native.sock"), Native)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        del self.data["stack"]["socket"]
+        with mock.patch.dict(os.environ, {"DEVENV_RUNTIME": str(self.dir)}):
+            os.environ.pop("PC_SOCKET_PATH", None)
+            app = self.app()
+            async with app.run_test(size=(140, 45)) as pilot:
+                await self.until(pilot, lambda: app.processes is not None)
+                home = app.query_one("#home-stack", Static)
+                self.assertIn("1/2 processes up", str(home.content))
+                await pilot.press("2")
+                view = app.query_one(StackView)
+                table = view.query_one("#stack-table", DataTable)
+                await self.until(pilot, lambda: table.row_count == 3)
+                table.focus()
+                await pilot.press("down")
+                self.assertEqual(view.selected, "db")
+                await pilot.press("s")
+                await self.until(pilot, lambda: "2/2 processes up" in str(home.content))
+                self.assertEqual(calls, [{"command": "start", "names": ["db"]}])
+                log = view.query_one("#stack-log", RichLog)
+                await self.until(
+                    pilot,
+                    lambda: any("db says hello" in line.text for line in log.lines),
+                )
 
     async def test_rebuild_restarts_and_reevaluates(self):
         app = self.app()

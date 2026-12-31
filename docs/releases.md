@@ -4,7 +4,7 @@ description: How nix-devops is versioned and released, what a breaking change is
 nav_title: Releases
 order: 3
 tags: [releases, versioning, ci]
-updated: 2026-12-16
+updated: 2026-12-31
 ---
 
 # Releases
@@ -22,7 +22,7 @@ The version comes from the commits merged since the last release:
 -   `docs:`, `ci:`, `chore:`, `refactor:`, `test:` and `style:` release nothing by themselves.
 -   A `Release-As: X.Y.Z` footer sets the version outright. The first release used it.
 
-Dependabot's prefix follows what a bump ships ([Dependabot](conventions.md#dependabot)). The github-actions entry watches `.github/workflows` and the composite actions in `.github/actions`. Some of those pins ship: the composite actions' pins, and fetch-metadata in the reusable workflow. The rest run only in this repository's CI. An entry has one prefix, so every action bump is `fix(deps)` and cuts a patch release, even one that changes nothing for the products. That is accepted. The flake inputs and the prek hook revs reach no product, so their bumps are `chore(deps)`: each product `follows` this flake's nixpkgs and flake-parts, and its copy of `.pre-commit-config.yaml` is compared without `rev`.
+Dependabot's prefix follows what a bump ships ([Dependabot](conventions.md#dependabot)). The github-actions entry watches `.github/workflows` and the composite actions in `.github/actions`. Some of those pins ship: the composite actions' pins, and fetch-metadata in the reusable workflow. The rest run only in this repository's CI. An entry has one prefix, so every action bump is `fix(deps)` and cuts a patch release, even one that changes nothing for the products. That is accepted. So is every flake input bump: devenv ships, because the products have no input of their own for it ([Process manager](conventions.md#process-manager)), while nixpkgs and flake-parts do not, because the products' own replace them. The prek hook revs reach no product, so their bumps are `chore(deps)`: a product's copy of `.pre-commit-config.yaml` is compared without `rev`.
 
 The products mark a major the same way. Every Avunu repository follows one rolling release channel ([Renames and the rolling channel](conventions.md#renames-and-the-rolling-channel)): a major is a `feat!` commit that release-please bumps, with no new branch, profile range or profile snapshot, and a renamed name keeps a warning alias for a deprecation window of about three months, not until the next major. An engine's own `pr-policy` (`policy --pr --major-free`) used to refuse `!` and BREAKING CHANGE and make a major a deliberate `Release-As: N.0.0` footer; it no longer does. A `Release-As: X.Y.Z` footer still sets a version outright when one is needed.
 

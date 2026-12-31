@@ -1,5 +1,5 @@
-"""python/devtui's standard-library core: the spec, the process-compose
-client against a fake server, the command catalogs, the store's search, the
+"""python/devtui's standard-library core: the spec, the process managers'
+clients (process-compose's, and devenv's native one) against fake servers, the command catalogs, the store's search, the
 plugin's forms and the stack's environment.
 
 Run: python -I tests/test_tui.py <python/>   (an interpreter with click)
@@ -25,6 +25,7 @@ if len(sys.argv) < 2:
 sys.path.insert(0, sys.argv.pop(1))
 
 import click
+import native_manager
 from devtui import catalog, commands, pc, plugin, spec, stack
 
 BANNER = {"title": "acme — dev environment"}
@@ -247,6 +248,155 @@ class ProcessComposeTest(unittest.TestCase):
         ):
             pc.Client().processes()
         self.assertIn("$PC_SOCKET_PATH is not set", str(ctx.exception))
+
+
+# -- devenv's native manager -------------------------------------------------------
+
+NATIVE = [
+    {"name": "web", "phase": "ready", "restart_count": 2, "ports": []},
+    {"name": "db", "phase": "starting", "restart_count": 0},
+    {"name": "worker", "phase": "waiting"},
+    {"name": "init", "phase": "exited"},
+    {"name": "crash", "phase": "gave_up", "future_field": [1]},
+    {"name": "mail", "phase": "stopped"},
+    {"name": "console", "phase": "not_started"},
+    {"name": "odd", "phase": "a_later_devenv_has_this"},
+]
+
+
+class NativeHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        line = self.rfile.readline()
+        if not line:
+            return  # `pid` connects and asks nothing
+        request = json.loads(line)
+        self.server.calls.append(request)
+        command, name = request["command"], request.get("name")
+        if command == "attach":
+            for event in (
+                {"event": "snapshot", "processes": NATIVE[:1]},
+                {"event": "log", "name": "web", "stream": "stdout", "line": "hi"},
+                {"event": "status", "info": {"name": "web", "phase": "stopped"}},
+            ):
+                self.wfile.write(json.dumps(event).encode() + b"\n")
+            return
+        answer = {"status": "ok"}
+        if command == "list":
+            answer = {"status": "process_list", "processes": NATIVE}
+        elif command == "logs":
+            both = {"stdout": "a\nb", "stderr": "c"}
+            only = {"stdout": "", "stderr": "c\nd"}
+            answer = {"status": "process_logs", **(both if name == "web" else only)}
+        elif command == "start":
+            names = request["names"]
+            outcome = {"scheduled": [n for n in names if n != "nope"]}
+            outcome["unknown"] = [n for n in names if n == "nope"]
+            answer = {"status": "start", "outcome": outcome}
+        elif name == "nope":
+            answer = {"status": "error", "message": "process 'nope' not found"}
+        elif name == "gone":
+            return  # hangs up without an answer
+        self.wfile.write(json.dumps(answer).encode() + b"\n")
+
+
+class FakeNative(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def __init__(self, path):
+        self.calls = []
+        super().__init__(path, NativeHandler)
+
+
+class NativeTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        os.mkdir(os.path.join(self.dir, "processes"))
+        self.server = FakeNative(os.path.join(self.dir, "processes", "native.sock"))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.client = native_manager.Client(runtime=self.dir)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.dir)
+
+    def test_processes(self):
+        states = {p.name: p.state for p in self.client.processes()}
+        self.assertEqual(
+            states,
+            {
+                "web": "up",
+                "db": "starting",
+                "worker": "starting",
+                "init": "done",
+                "crash": "failed",
+                "mail": "down",
+                "console": "off",
+                "odd": "down",
+            },
+        )
+        self.assertEqual(list(states), sorted(states))
+        self.assertEqual(self.client.processes()[-2].restarts, 2)
+
+    def test_verbs(self):
+        self.client.restart("web")
+        self.client.stop("web")
+        self.client.start("web")
+        self.assertEqual(
+            self.server.calls,
+            [
+                {"command": "restart", "name": "web"},
+                {"command": "stop", "name": "web"},
+                {"command": "start", "names": ["web"]},
+            ],
+        )
+        self.assertEqual(
+            self.client.logs("web", 5),
+            ["==> stdout <==", "a", "b", "", "==> stderr <==", "c"],
+        )
+        self.assertEqual(self.client.logs("db"), ["c", "d"])
+
+    def test_events(self):
+        events = list(self.client.events())
+        self.assertEqual([e["event"] for e in events], ["snapshot", "log", "status"])
+        seen = [native_manager.event_processes(e) for e in events]
+        self.assertEqual(
+            [[p.status for p in ps] for ps in seen], [["ready"], [], ["stopped"]]
+        )
+
+    def test_errors(self):
+        with self.assertRaisesRegex(native_manager.Error, "'nope' not found"):
+            self.client.restart("nope")
+        with self.assertRaisesRegex(native_manager.Error, "nope: not known"):
+            self.client.start("nope")
+        with self.assertRaises(native_manager.Unavailable):
+            self.client.restart("gone")
+        nobody = native_manager.Client(os.path.join(self.dir, "none.sock"))
+        with self.assertRaises(native_manager.Unavailable):
+            nobody.processes()
+        with mock.patch.dict(os.environ, clear=True):
+            with self.assertRaises(native_manager.Unavailable):
+                native_manager.Client().processes()
+            self.assertIsNone(native_manager.Client().pid())
+
+    def test_pid(self):
+        # The socket's own peer: this process, whatever the PID file says.
+        self.client.pid_file.write_text("1")
+        self.assertEqual(self.client.pid(), os.getpid())
+        self.assertTrue(self.client.alive())
+        # Without a socket, the file is believed only of a manager.
+        dead = native_manager.Client(os.path.join(self.dir, "processes", "none.sock"))
+        for content in (str(os.getpid()), "not a pid", ""):
+            dead.pid_file.write_text(content)
+            self.assertIsNone(dead.pid(), content)
+        self.assertFalse(dead.alive())
+        with mock.patch("os.kill") as kill:
+            dead.shutdown()
+            kill.assert_not_called()
+
+    def test_one_error(self):
+        self.assertIs(pc.Error, stack.Error)
+        self.assertIs(pc.Error, native_manager.Error)
 
 
 # -- commands ----------------------------------------------------------------------
@@ -531,6 +681,16 @@ class StackTest(unittest.TestCase):
         self.assertEqual(stack.command(fresh=True), ["devenv", "up", "-D"])
         self.assertEqual(stack.command(("a",), ("b",), fresh=True), ["b"])
         self.assertEqual(stack.command(("a",), ("b",), fresh=False), ["a"])
+
+    def test_client(self):
+        with mock.patch.dict(os.environ, {"DEVENV_RUNTIME": "/run/d"}):
+            os.environ.pop("PC_SOCKET_PATH", None)
+            native = stack.client()
+            self.assertIsInstance(native, native_manager.Client)
+            self.assertEqual(str(native.path), "/run/d/processes/native.sock")
+            self.assertIsInstance(stack.client("/pc.sock"), pc.Client)
+            os.environ["PC_SOCKET_PATH"] = "/env/pc.sock"
+            self.assertEqual(stack.client().path, "/env/pc.sock")
 
 
 if __name__ == "__main__":

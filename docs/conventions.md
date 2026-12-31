@@ -3,7 +3,7 @@ title: Conventions
 description: How frappe-nix and odoo-nix name and do the jobs they both do, where each product stands on each decision, and the repository conventions wordpress-nix also follows.
 order: 1
 tags: [conventions, frappe-nix, odoo-nix, wordpress-nix]
-updated: 2026-12-22
+updated: 2026-12-31
 ---
 
 # Conventions
@@ -380,6 +380,16 @@ The leaf pieces inside both devenv modules ([library](library.md#development-she
 -   **Status:** decided. Leasing is a product's choice.
 -   **Check:** the base's `lib-ports`, which holds both products' ports as golden values.
 
+### Process manager
+
+-   **Convention:** the shell's processes run under devenv's native process manager, and devenv comes from this repository: a product imports `flakeModules.devenv` and has no `devenv` input, so a new devenv reaches it only with a nix-devops release. The input follows devenv's `latest` tag, so only its releases are proposed.
+-   **Why here:** devenv's flake integration has the native manager without its controls. Its `devenv up` starts the processes in the foreground, with no socket, and it has no `down` and no `processes`; the full CLI has all of it, in a daemon that needs no `devenv.nix`. `lib.devenv` starts that daemon from the flake shell. The command and the handshake it takes are internal to devenv, as its command line was not when a bump changed what `devenv up -D` meant under process-compose and broke every bench (frappe-nix#448, frappe-nix#451), so they are pinned and run in one place.
+-   **Commands:** the full CLI's: `devenv up [-d] [PROCESS…]`, `devenv down`, `devenv processes {list,status,logs,start,restart,stop,wait,attach}`. `-D`, process-compose's spelling, is still taken. In the foreground `devenv up` prints every process's log, and Ctrl-C stops the stack; a second one joins the running stack and its Ctrl-C leaves it alone. `<p> ui` is the interactive view.
+-   **Readiness:** the native manager runs a probe until the process is ready and then no more, where process-compose goes on and restarts a process that fails it. It reads neither `ready.failure_threshold` nor `ready.success_threshold`: a process whose probe never passes stays `starting`, and what waits for it waits, unless `ready.timeout` (none by default) sets a number of seconds after which it is restarted. So a check that has to end the start belongs in `nix-devops.stack.before` or in the process, which then exits. `watchdog` is systemd's, for a process that reports in by itself. `ready.period` is 10 s unless set. A process that crashes more than `restart.max` times (5) is given up on, so one that needs another is ordered after it @ready (what `after` means by default), not `@started`.
+-   **What process-compose had:** `process.manager.before` is `nix-devops.stack.before`, and `process-compose.availability.restart = "exit_on_failure"` is `nix-devops.stack.essential`. A project that sets `process.manager.implementation = "process-compose"` has upstream's `devenv up` as it was, and none of the above.
+-   **Status:** decided.
+-   **Check:** the base's `lib-devenv-run`: a shell made as a product makes one, started detached, joined, controlled, followed, stopped and killed on the pinned devenv. It is in the required `checks` job, Dependabot's devenv bumps included. `lib-devenv` has the launcher's rules. The required `downstream` jobs build both products' checks on the same devenv.
+
 ### CI mode
 
 -   **Convention:** `<P>_NIX_CI` set to anything but empty, `0` or `false` puts the shell in CI mode, read when enterShell runs: `PC_TUI_ENABLED=0` and `DEVENV_IN_DIRENV_SHELL=true` are exported first, the interactive steps (node installs, the sources report) are skipped, and the banner is one line, `<p>-nix: CI mode (<name>[, <details>])`. Snippets from `lib.ciMode { label, envPrefix }`.
@@ -419,10 +429,10 @@ The leaf pieces inside both devenv modules ([library](library.md#development-she
 
 ### Menu
 
--   **Convention:** the umbrella's `ui` (`bench ui`, `odoo ui`) opens the dev shell's TUI, `lib.tui` (python/devtui), on its own interpreter (`lib.python.textual`), never the application's. Its tabs: Home (the banner's spec, with the stack's state and the site's link), Stack (process-compose's processes and logs; start, stop and restart one; start the stack detached; rebuild, which stops it and starts it again from a re-evaluated shell), Commands (the product's command tree as forms) and Store (what the product can add: OCA modules and stacks, Frappe apps). The TUI is a front end: every change is a command line of the product's own, shown before it runs and streamed while it does, so the command line stays the one implementation. Without a terminal it says so and exits 2; when its terminal goes away, SIGHUP or not, it exits 1. In odoo-nix a bare `odoo` at a terminal opens it too; a bare `bench` stays bench's help. The command that adds what the store lists, given no arguments at a terminal, opens the store alone (`--only store`) as its picker: `odoo module add`, `bench install-app`.
+-   **Convention:** the umbrella's `ui` (`bench ui`, `odoo ui`) opens the dev shell's TUI, `lib.tui` (python/devtui), on its own interpreter (`lib.python.textual`), never the application's. Its tabs: Home (the banner's spec, with the stack's state and the site's link), Stack (the processes and their logs; start, stop and restart one; start the stack detached; rebuild, which stops it and starts it again from a re-evaluated shell), Commands (the product's command tree as forms) and Store (what the product can add: OCA modules and stacks, Frappe apps). The TUI is a front end: every change is a command line of the product's own, shown before it runs and streamed while it does, so the command line stays the one implementation. Without a terminal it says so and exits 2; when its terminal goes away, SIGHUP or not, it exits 1. In odoo-nix a bare `odoo` at a terminal opens it too; a bare `bench` stays bench's help. The command that adds what the store lists, given no arguments at a terminal, opens the store alone (`--only store`) as its picker: `odoo module add`, `bench install-app`.
 -   **Adopted:** odoo-nix#111 (`odoo ui`; the store over data/modules.json, refreshed weekly from the accounts and repositories data/sources.toml tracks, and data/oca-bundles.json) and frappe-nix#203 (`bench ui`; in a bench, the store over frappe-nix-tools' frappe-apps.json, refreshed weekly from the marketplace registry and the frappe organisation).
 -   **Status:** decided.
--   **Check:** the base's `lib-tui` (the app driven headless against a fake process-compose); each product's `tui` drives its own spec and plugin.
+-   **Check:** the base's `lib-tui` (the app driven headless against a fake of either process manager); each product's `tui` drives its own spec and plugin.
 
 ### Source management
 
@@ -787,7 +797,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
 -   **Adopted:**
     -   frappe-nix#159: nix, pre-commit and github-actions with `fix(deps)`, and uv in `/dev` (its own lint and type-check tools, the `dev-tools` group) with `chore(deps)`. Every ecosystem has the cooldown.
     -   odoo-nix#78: nix (with the `ocb` and `odoo-ls` groups), pre-commit and github-actions, all `fix(deps)`, all with the cooldown. It has no uv entry, because its template's lock cannot be resolved without a project.
-    -   This repository, which releases from v1.0.0 ([Releases](releases.md)): github-actions over `.github/workflows` and `.github/actions` with `fix(deps)`, because the composite actions and the reusable workflow run some of those pins in the products (a bump of a pin only its own CI runs cuts a patch release too); nix and pre-commit with `chore(deps)`, because both products `follows` its nixpkgs and flake-parts and compare `.pre-commit-config.yaml` without `rev`, so those bumps ship nothing; and uv over `/standards`, standards-core's own project, with `fix(deps)`, because the products install standards-core from it, so its dependencies ship.
+    -   This repository, which releases from v1.0.0 ([Releases](releases.md)): github-actions over `.github/workflows` and `.github/actions` with `fix(deps)`, because the composite actions and the reusable workflow run some of those pins in the products (a bump of a pin only its own CI runs cuts a patch release too); nix with `fix(deps)`, because devenv ships from here (in a group of its own, `devenv`, apart from nixpkgs and flake-parts); pre-commit with `chore(deps)`, because both products compare `.pre-commit-config.yaml` without `rev`, so those bumps ship nothing; and uv over `/standards`, standards-core's own project, with `fix(deps)`, because the products install standards-core from it, so its dependencies ship.
 -   **Status:** decided.
 -   **Check:** `dependabot` (`lib.checks.dependabot`, through [`lib.checks.conventions`](#tests)): every ecosystem in `.github/dependabot.yml` has the prefix, the cooldown and a `patterns: ["*"]` group. A product lists its development-only entries, which take `chore(deps)`:
 
@@ -795,7 +805,7 @@ The pieces in the NixOS modules ([library](library.md#production)), adopted in f
     dependabot.development = [ { ecosystem = "uv"; directory = "/dev"; } ];
     ```
 
-    An entry listed there that the file does not have fails the check. The base runs it on itself with the default prefixes, listing its flake inputs (`nix`) and prek hook revs (`pre-commit`) as development tooling.
+    An entry listed there that the file does not have fails the check. The base runs it on itself with the default prefixes, listing its prek hook revs (`pre-commit`) as development tooling.
 
 ### Docs pipeline
 

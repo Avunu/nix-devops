@@ -5,7 +5,8 @@ name: check
 #
 #   lint         every hook in .pre-commit-config.yaml over the whole tree, run by prek
 #   checks       `nix flake check`: evaluates every output and builds every
-#                checks.x86_64-linux attribute
+#                checks.x86_64-linux attribute. lib-devenv-run among them boots a dev shell's
+#                stack on the devenv this flake pins, which is the only one the products get
 #   downstream   frappe-nix's and odoo-nix's checks.x86_64-linux, built against this
 #                pull request's head, for each product that takes this flake as an input
 #   report       a comment on the pull request when a job fails: the failed derivations
@@ -51,6 +52,9 @@ jobs:
         with:
           diagnostic-endpoint: ""
           use-flakehub: false
+
+      # flake.nix's nixConfig: devenv's cache has the devenv CLI lib-devenv-run runs.
+      - uses: ./.github/actions/nix-cache
 
       - name: nix flake check
         shell: bash # -o pipefail, through the tee
@@ -98,6 +102,9 @@ jobs:
         with:
           diagnostic-endpoint: ""
           use-flakehub: false
+
+      # The product's own nixConfig, for its builds below.
+      - uses: ./.github/actions/nix-cache
 
       # The product's default branch, locked to one revision so evaluation and build see the
       # same tree. It has adopted this flake once its root takes a `nix-devops` input, or a

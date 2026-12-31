@@ -2,7 +2,7 @@
 # offline node_modules and build per manager (npm, yarn 1, pnpm, a pnpm 12
 # workspace), the yarn.lock reader, the command, and python/node.py's unit
 # tests on every interpreter the presets name. pnpm2nix is a product's input;
-# here it is pinned by hash, so the base's lock stays nixpkgs and flake-parts.
+# here it is pinned by hash, so the base's lock does not gain it.
 { pkgs, self }:
 self.lib.node.check {
   inherit pkgs;

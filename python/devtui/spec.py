@@ -29,7 +29,9 @@ devtui:fresh COMMAND…, which runs COMMAND in a re-evaluated shell
 what the shell will be rather than what the TUI started in (the Python
 environment after an add).
 
-"stack.socket" is process-compose's unix socket, $PC_SOCKET_PATH when empty;
+"stack.socket" is process-compose's unix socket, for a project that runs it;
+empty, $PC_SOCKET_PATH's, and without that devenv's native manager's
+(devtui.stack.client);
 "stack.up" and "stack.rebuild" are how to start it detached, as they are and
 after re-evaluating the shell (devtui.stack has the defaults).
 

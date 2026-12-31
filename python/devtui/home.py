@@ -13,7 +13,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Static
 
-from devtui import pc
+from devtui import stack
 
 if TYPE_CHECKING:
     from devtui.app import DevTui
@@ -27,20 +27,21 @@ DOT = {
 }
 
 
-def stack_line(processes: Sequence[pc.Process] | None, site_process: str = "") -> Text:
+def stack_line(
+    processes: Sequence[stack.Process] | None, site_process: str = ""
+) -> Text:
     if processes is None:
         return Text.assemble(
             ("● ", "red"), "The stack is not running. ", ("u", "bold"), " starts it."
         )
     if not processes:
-        return Text.assemble(
-            ("● ", "yellow"), "process-compose is up with no processes."
-        )
-    states = [p.state for p in processes]
+        return Text.assemble(("● ", "yellow"), "The stack is up with no processes.")
+    # One that is off (start.enable = false) is nobody's business until started.
+    states = [p.state for p in processes if p.state != "off"]
     up = sum(s in ("up", "done") for s in states)
     failed = [p.name for p in processes if p.state == "failed"]
-    colour = "red" if failed else "green" if up == len(processes) else "yellow"
-    line = Text.assemble(("● ", colour), f"{up}/{len(processes)} processes up")
+    colour = "red" if failed else "green" if up == len(states) else "yellow"
+    line = Text.assemble(("● ", colour), f"{up}/{len(states)} processes up")
     if failed:
         line.append(f" — failed: {', '.join(failed)}", style="red")
     site = next((p for p in processes if p.name == site_process), None)
