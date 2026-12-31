@@ -28,10 +28,12 @@ if len(sys.argv) < 2:
 sys.path.insert(0, sys.argv.pop(1))
 
 import click
+import native_manager
 from devtui import commands
 from devtui.app import DevTui
 from devtui.catalog import Bundle, Catalog, Item
 from devtui.commandsview import CommandsView
+from devtui.home import stack_line as home_line
 from devtui.plugin import Closure, Field, Form, Step
 from devtui.run import ConfirmScreen, RunScreen
 from devtui.spec import Action
@@ -273,6 +275,19 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             await self.until(
                 pilot, lambda: any("db says hello" in line.text for line in log.lines)
             )
+
+    def test_stack_line(self):
+        def line(*phases):
+            text = home_line(
+                [native_manager.Process(f"p{n}", p) for n, p in enumerate(phases)]
+            )
+            return text.plain, str(text.spans[0].style)
+
+        self.assertEqual(line("ready", "exited"), ("● 2/2 processes up", "green"))
+        self.assertEqual(line("ready", "not_started"), ("● 1/1 processes up", "green"))
+        self.assertEqual(line("ready", "starting"), ("● 1/2 processes up", "yellow"))
+        # With every one off nothing was counted, which is not a healthy stack.
+        self.assertEqual(line("not_started"), ("● 0/0 processes up", "yellow"))
 
     async def test_native_stack(self):
         """The same tab over devenv's native manager, which the shell has when

@@ -48,6 +48,9 @@ case "$scenario" in
     devenv version | grep -q '^devenv: [0-9]' || fail "devenv version"
     { devenv help || true; } > help.out 2>&1
     grep -q '^processes ' help.out || fail "help lost what the shim adds"
+    if devenv nonsense > nonsense.out 2>&1; then fail "devenv nonsense passed"; fi
+    grep -q '^processes ' nonsense.out || fail "an unknown command's usage lost what the shim adds"
+    if devenv version | grep -q '^processes '; then fail "devenv version prints the shim's help"; fi
     ok "devenv version, and its help"
 
     if devenv down 2> err; then fail "down, with nothing running, passed"; fi

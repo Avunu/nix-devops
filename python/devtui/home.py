@@ -40,7 +40,7 @@ def stack_line(
     states = [p.state for p in processes if p.state != "off"]
     up = sum(s in ("up", "done") for s in states)
     failed = [p.name for p in processes if p.state == "failed"]
-    colour = "red" if failed else "green" if up == len(states) else "yellow"
+    colour = "red" if failed else "green" if states and up == len(states) else "yellow"
     line = Text.assemble(("● ", colour), f"{up}/{len(states)} processes up")
     if failed:
         line.append(f" — failed: {', '.join(failed)}", style="red")

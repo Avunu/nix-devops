@@ -54,8 +54,10 @@ in
           case "''${1:-}" in
             up | test | tasks | version) exec "$candidate" "$@" ;;
           esac
-          # Its help, and what this adds to it.
-          "$candidate" "$@"
+          # The wrapper has no other command: it answers `help`, and anything it
+          # does not know, with its usage and a failure. This adds to that, and
+          # not to a command a later devenv may have.
+          "$candidate" "$@" && exit
           rc=$?
           echo "down            Stop the processes"
           echo "processes       List, wait for, start, stop and restart the running processes, and read their logs"
