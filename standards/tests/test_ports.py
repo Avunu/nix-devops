@@ -302,6 +302,61 @@ class TestFinishAndStatus(FakeCase):
         self.assertEqual(len(self.merges(fake)), 1)
         self.assertEqual(self.edits(fake), [])
 
+    def merge_body(self, merge):
+        return merge[merge.index("--body") + 1]
+
+    def test_a_port_merges_with_its_own_description_as_the_body(self):
+        # The squash takes the body from the port, not from its commits: a cherry-pick
+        # carries the original header, and release-please would list the change twice.
+        fake = self.world(self.port(body="Carries #160 to `19.0`."))
+        self.assertEqual(self.finish(), "merging")
+        (merge,) = self.merges(fake)
+        self.assertEqual(self.merge_body(merge), "Carries #160 to `19.0`.")
+
+    def test_a_port_with_no_description_still_sets_a_body(self):
+        fake = self.world(self.port(body="  "))
+        self.assertEqual(self.finish(), "merging")
+        (merge,) = self.merges(fake)
+        self.assertEqual(
+            self.merge_body(merge), "Carries a merged change to this branch."
+        )
+
+    def test_a_green_port_merges_with_its_description_as_the_body(self):
+        checks = dict.fromkeys(GATES, "success")
+        fake = self.world(self.port(body="Carries #160 to `19.0`."), checks=checks)
+        self.assertEqual(self.status(), "green")
+        (merge,) = self.merges(fake)
+        self.assertEqual(self.merge_body(merge), "Carries #160 to `19.0`.")
+
+    def test_a_breaking_footer_of_the_carried_commits_stays_in_the_body(self):
+        # The release reads a breaking change from the footer, which the squash body
+        # would otherwise lose. The cherry-pick's line stays out, and a footer the
+        # commits share is kept once.
+        fake = self.world(self.port(body="Carries #160 to `19.0`."))
+        carried = (
+            "fix(edi): read the date\n\nBREAKING CHANGE: dates are read as UTC.\n\n"
+            f"(cherry picked from commit {'a' * 40})"
+        )
+        fake.answers[("GET", f"repos/{REPO}/pulls/55/commits?per_page=100")] = [
+            {"commit": {"message": carried}},
+            {"commit": {"message": carried}},
+            {"commit": {"message": "chore: tidy"}},
+        ]
+        self.assertEqual(self.finish(), "merging")
+        (merge,) = self.merges(fake)
+        self.assertEqual(
+            self.merge_body(merge),
+            "Carries #160 to `19.0`.\n\nBREAKING CHANGE: dates are read as UTC.",
+        )
+
+    def test_a_rebase_merges_without_a_body(self):
+        # A rebase has no merge commit, so there is no body to set.
+        fake = self.world(self.port(body="Carries #160 to `19.0`."))
+        self.assertEqual(self.finish(merge_method="rebase"), "merging")
+        (merge,) = self.merges(fake)
+        self.assertIn("--rebase", merge)
+        self.assertNotIn("--body", merge)
+
     def test_never_where_the_target_requires_no_checks(self):
         fake = self.world(self.port(), contexts=["lint"])
         self.assertEqual(self.finish(), "needs-review")

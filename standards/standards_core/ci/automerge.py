@@ -125,11 +125,16 @@ def enable(
     gates: Sequence[str],
     merge_method: str,
     head_sha: str = "",
+    *,
+    body: str | None = None,
 ) -> str:
     """``gh pr merge --auto`` when the gates protect ``integration``; else label
     ``needs-review``. With ``head_sha`` (the head the verdict was made for), auto-merge
     is enabled only while that commit is the head (``--match-head-commit``, checked at
-    enable time, not at the merge). Returns ``merging`` or ``needs-review``."""
+    enable time, not at the merge). With ``body``, the merge commit's body is that text
+    instead of the messages of the branch's commits (the repository's
+    ``squash_merge_commit_message`` default). A rebase has no merge commit, so it gets no
+    body. Returns ``merging`` or ``needs-review``."""
     if head_sha and not _SHA.fullmatch(head_sha):
         raise ConfigError(f"--head-sha must be a full commit SHA, not {head_sha!r}")
     if not github.gates_protected(product, repo, integration, gates):
@@ -144,7 +149,10 @@ def enable(
         print(f"auto-merge is already enabled on {pr_url}")
         return "merging"
     match = ["--match-head-commit", head_sha] if head_sha else []
-    res = github.cli("pr", "merge", "--auto", f"--{merge_method}", *match, pr_url)
+    text = ["--body", body] if body is not None and merge_method != "rebase" else []
+    res = github.cli(
+        "pr", "merge", "--auto", f"--{merge_method}", *match, *text, pr_url
+    )
     if res.code != 0:
         label(product, pr_url, "needs-review", repo)
         notice(

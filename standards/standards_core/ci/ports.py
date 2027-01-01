@@ -20,11 +20,13 @@ only with ``ports.breaking``; never Dependabot's, release-please's or a rollout'
 files each line has of its own. The ``port <branch>`` label adds a target whatever the
 type; ``no-port`` drops the declared ones.
 
-**No loops.** The cherry-pick records ``(cherry picked from commit <sha>)`` and a squash
-merge keeps it; a port's branch name also leads back to the pull request it carries, for
-a conflict someone committed without that line. A change is never carried to a branch
-that already holds one of those commits: it came from there. A target that already has this pull request's port (open,
-merged or closed: someone decided) is left out too.
+**No loops.** The cherry-pick records ``(cherry picked from commit <sha>)`` in its
+message, and the port's pull request keeps that line among its commits (its squash body
+does not: see ``_merge_body``). A port's branch name also leads back to the pull request
+it carries, for a conflict someone committed without that line. A change is never carried
+to a branch that already holds one of those commits: it came from there. A target that
+already has this pull request's port (open, merged or closed: someone decided) is left
+out too.
 
 **A unit the target lacks.** ``ci.port_unit_file`` names the file that marks a top-level
 directory as a unit (``__manifest__.py``). When every unit a pull request changes is
@@ -145,13 +147,7 @@ class Planner:
         sha = pr["merge_commit_sha"]
         merged = github.get(f"repos/{self.repo}/commits/{sha}") or {}
         messages = [(merged.get("commit") or {}).get("message") or ""]
-        commits = github.get(
-            f"repos/{self.repo}/pulls/{pr['number']}/commits?per_page=100",
-            paginate=True,
-        )
-        messages += [
-            (c.get("commit") or {}).get("message") or "" for c in commits or []
-        ]
+        messages += _messages(self.repo, pr["number"])
         found = [sha]
         for message in messages:
             found += [s for s in _PICKED.findall(message) if s not in found]
@@ -299,6 +295,45 @@ def _repo(pr: Mapping[str, Any]) -> str:
     return pr["base"]["repo"]["full_name"]
 
 
+def _messages(repo: str, number: int) -> list[str]:
+    """The messages of the commits of pull request ``number``."""
+    commits = github.get(
+        f"repos/{repo}/pulls/{number}/commits?per_page=100", paginate=True
+    )
+    return [(c.get("commit") or {}).get("message") or "" for c in commits or []]
+
+
+_BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
+
+
+def _breaking_footers(messages: Sequence[str]) -> str:
+    """The breaking-change footers of the commits, each from its marker to the end of
+    its message, without the cherry-pick's line. ``conventional.parse`` reads a breaking
+    change from such a footer, and the release reads the squash's."""
+    found: list[str] = []
+    for message in messages:
+        m = _BREAKING_FOOTER.search(message)
+        if m is None:
+            continue
+        footer = _PICKED.sub("", message[m.start() :]).strip()
+        if footer not in found:
+            found.append(footer)
+    return "\n\n".join(found)
+
+
+def _merge_body(pr: Mapping[str, Any], messages: Sequence[str]) -> str:
+    """The squash body of a port: its own description, which says what it carries, and
+    the breaking-change footers of the commits it carries.
+
+    The messages are not taken whole: a cherry-pick's message is the original's, header
+    included, and release-please would then list the change twice, once for the pull
+    request it was carried from and once for this one. A port's description never has a
+    conventional header in it, and it is never empty here."""
+    text = (pr.get("body") or "").strip() or "Carries a merged change to this branch."
+    footers = _breaking_footers(messages)
+    return f"{text}\n\n{footers}" if footers else text
+
+
 def finish(
     product: Product,
     repo: str,
@@ -325,6 +360,7 @@ def finish(
                 gates,
                 merge_method,
                 head_sha=pr["head"]["sha"],
+                body=_merge_body(pr, _messages(repo, number)),
             )
         else:
             out[number] = "open"
@@ -377,5 +413,6 @@ def status(
                 gates,
                 merge_method,
                 head_sha=pr["head"]["sha"],
+                body=_merge_body(pr, _messages(repo, pr["number"])),
             )
     return state
