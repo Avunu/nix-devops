@@ -28,7 +28,8 @@ writes the project's name and a newline to the socket `make`, whose other end
 makes the copy, puts it in `source`, and only then answers with a line of JSON:
 {"name": ...}, the copy's, or {"error": ...}, a sentence for the developer. One
 is under way per project, for everyone who asks meanwhile, and one made less
-than `reuse_seconds` ago is given again. A token does not expire while it waits.
+than `reuse_seconds` ago is given again. A token does not expire while the copy it waits
+for is being made; one copy, so that it does expire.
 
 The configuration is a JSON file:
 
@@ -644,10 +645,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
             def wait() -> None:
                 token, held = self.bearer()
-                try:
-                    said = service.wait(held["project"], url.path.rsplit("/", 1)[-1])
-                finally:
-                    # So that whoever waited for it has the time to fetch it.
+                said = service.wait(held["project"], url.path.rsplit("/", 1)[-1])
+                # So that whoever waited has the time to fetch it: for as long as the
+                # first copy they wait for is being made, and for no other. Groups are
+                # read at sign-in alone, so nothing else may put its end off.
+                if (
+                    "job" in said
+                    and held.setdefault("waits", said["job"]) == said["job"]
+                ):
                     service.tokens.renew(token)
                 self.answer_json(said)
 

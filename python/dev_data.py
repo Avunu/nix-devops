@@ -23,6 +23,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import http.client
 import http.server
 import json
 import os
@@ -121,6 +122,17 @@ def _request(url: str, *, token: str | None = None, body: dict | None = None):
         raise Unreachable(f"cannot reach the dev-data service: {reason}") from None
 
 
+def _answer(url: str, **how) -> dict:
+    """The JSON it answers with, all of it: a connection can also end half way."""
+    try:
+        with _request(url, **how) as answer:
+            return json.load(answer)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise Unreachable(
+            f"the dev-data service's answer did not arrive whole: {exc}"
+        ) from None
+
+
 def _copy(said: dict) -> Copy:
     return Copy(said["name"], int(said["size"]), said["sha256"], said["suffix"])
 
@@ -140,8 +152,7 @@ class Session:
             _request(f"{self.url}/v1/sign-out", token=self.token, body={}).close()
 
     def copies(self) -> list[Copy]:
-        with _request(f"{self.url}/v1/copies", token=self.token) as answer:
-            found = json.load(answer)["copies"]
+        found = _answer(f"{self.url}/v1/copies", token=self.token)["copies"]
         return sorted(
             map(_copy, found),
             key=lambda c: c.name,
@@ -151,8 +162,7 @@ class Session:
     def current(self, *, say: Callable[[str], None] = lambda _line: None) -> Copy:
         """A copy of production as it is now, which is made for this unless one
         was made minutes ago. It returns when the copy is there."""
-        with _request(f"{self.url}/v1/copies", token=self.token, body={}) as answer:
-            said = json.load(answer)
+        said = _answer(f"{self.url}/v1/copies", token=self.token, body={})
         if "job" in said:
             say("making  a sanitized copy of production as it is now")
         began = told = time.monotonic()
@@ -160,8 +170,7 @@ class Session:
         while "job" in said:
             job = urllib.parse.quote(str(said["job"]), safe="")
             try:
-                with _request(f"{self.url}/v1/jobs/{job}", token=self.token) as answer:
-                    said = json.load(answer)
+                said = _answer(f"{self.url}/v1/jobs/{job}", token=self.token)
                 silent = 0
             except Unreachable:
                 # It goes on being made meanwhile.
@@ -373,8 +382,8 @@ def sign_in(
             _REFUSALS.get(error or "", "the sign-in was refused"),
             f"Project: {project}",
         )
-    with _request(f"{base}/token", body={"code": code, "verifier": verifier}) as answer:
-        return Session(base, project, str(json.load(answer)["token"]))
+    given = _answer(f"{base}/token", body={"code": code, "verifier": verifier})
+    return Session(base, project, str(given["token"]))
 
 
 def main(

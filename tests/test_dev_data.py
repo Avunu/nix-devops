@@ -6,6 +6,7 @@ Usage: test_dev_data.py PYTHON_DIR
 
 import base64
 import hashlib
+import http.client
 import http.cookiejar
 import http.server
 import json
@@ -419,6 +420,36 @@ class DevDataTest(unittest.TestCase):
             time.sleep(1)
             self.assertEqual(self.status("/v1/copies", token=session.token), 401)
 
+    def test_only_the_wait_for_one_copy_keeps_a_token(self):
+        # The groups are read at sign-in: whoever has left them must not stay by asking.
+        go = threading.Event()
+        self.maker(lambda _p: go.wait(10) and {"error": "x"})
+        self.addCleanup(go.set)
+        with (
+            mock.patch.object(server_module, "WAIT_SECONDS", 0.05),
+            mock.patch.object(self.service.tokens, "renew") as renew,
+            self.sign_in("live") as mine,
+            self.sign_in("shop") as other,
+        ):
+
+            def ask(job, token, status):
+                self.assertEqual(self.status(f"/v1/jobs/{job}", token=token), status)
+                return renew.call_count
+
+            job = self.service.current("live", "zoe")["job"]
+            self.assertEqual(ask("x" * 22, mine.token, 404), 0)
+            self.assertEqual(ask(job, other.token, 404), 0)
+            self.assertEqual(ask(job, mine.token, 200), 1)
+            self.assertEqual(ask(job, mine.token, 200), 2)
+            go.set()
+            self.assertTrue(self.service._jobs[job].done.wait(10))
+            self.assertEqual(ask(job, mine.token, 502), 2)
+            # Nor the next one, which could fail in its turn, and so on.
+            go.clear()
+            again = self.service.current("live", "zoe")["job"]
+            self.assertNotEqual(again, job)
+            self.assertEqual(ask(again, mine.token, 200), 2)
+
     def test_a_job_is_its_projects_own(self):
         go = threading.Event()
         self.maker(lambda _p: go.wait(10) and {"error": "x"})
@@ -460,6 +491,35 @@ class DevDataTest(unittest.TestCase):
                 else:
                     with self.assertRaises(dev_data.Unreachable):
                         session.current()
+
+    def test_an_answer_cut_short(self):
+        real = dev_data._request
+        self.maker(lambda p: {"name": self.made(p, b"whole")})
+        cut = mock.MagicMock()
+        cut.__enter__.return_value.read.side_effect = [
+            http.client.IncompleteRead(b'{"jo'),
+            ConnectionResetError("reset by peer"),
+            b'{"jo',
+        ]
+        left = ["/jobs/"] * 3
+
+        def flaky(url, **kw):
+            if left and left[0] in url:
+                left.pop()
+                return cut
+            return real(url, **kw)
+
+        with (
+            self.sign_in("live") as session,
+            mock.patch.object(dev_data, "_request", flaky),
+            mock.patch.object(dev_data.time, "sleep") as slept,
+        ):
+            self.assertEqual(session.current().suffix, "dump")
+            self.assertEqual(slept.call_count, 3)
+            left[:] = ["/v1/copies"]
+            cut.__enter__.return_value.read.side_effect = ConnectionResetError("reset")
+            with self.assertRaisesRegex(dev_data.DevDataError, "did not arrive whole"):
+                session.copies()
 
     def test_a_token_for_someone_else(self):
         for claims in (
