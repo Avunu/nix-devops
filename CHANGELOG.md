@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.31.0](https://github.com/Avunu/nix-devops/compare/v1.30.0...v1.31.0) (2027-01-01)
+
+
+### Features
+
+* a copy of production as it is now, made when it is asked for ([#196](https://github.com/Avunu/nix-devops/issues/196)) ([d119dc8](https://github.com/Avunu/nix-devops/commit/d119dc88db8f79084716535cf2da762d075fe6e1))
+
+
+### Bug Fixes
+
+* **deps:** bump Avunu/site-docs/.github/workflows/check-docs.yml ([#194](https://github.com/Avunu/nix-devops/issues/194)) ([ead7d95](https://github.com/Avunu/nix-devops/commit/ead7d95b4445d73043fa672b8561a4af29bfa8b4))
+
 ## [1.30.0](https://github.com/Avunu/nix-devops/compare/v1.29.0...v1.30.0) (2026-12-31)
 
 
