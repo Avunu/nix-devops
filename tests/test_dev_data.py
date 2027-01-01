@@ -6,9 +6,12 @@ Usage: test_dev_data.py PYTHON_DIR
 
 import base64
 import hashlib
+import http.client
 import http.cookiejar
 import http.server
 import json
+import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -18,8 +21,10 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 sys.path.insert(0, sys.argv.pop(1))
 
@@ -117,6 +122,29 @@ def browse(url):
         pass
 
 
+def stamp(**ago):
+    return f"{datetime.now(UTC) - timedelta(**ago):%Y%m%d-%H%M%S}"
+
+
+class Maker(socketserver.ThreadingUnixStreamServer):
+    """What the service asks for a copy. `make` gets the project and answers."""
+
+    daemon_threads = True
+
+    def __init__(self, path, make):
+        self.asked = []
+
+        class Asked(socketserver.StreamRequestHandler):
+            def handle(self):
+                project = self.rfile.readline().decode().strip()
+                self.server.asked.append(project)
+                said = make(project)
+                if said is not None:
+                    self.wfile.write(json.dumps(said).encode() + b"\n")
+
+        super().__init__(str(path), Asked)
+
+
 class DevDataTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -160,6 +188,7 @@ class DevDataTest(unittest.TestCase):
                 "shop": {"groups": ["dev-shop", "dev-shop-external"]},
                 "bank": {"groups": ["dev-bank"]},
                 "empty": {"groups": ["dev-shop"]},
+                "live": {"groups": ["dev-shop"]},
             },
         }
         cls.events = []
@@ -190,6 +219,34 @@ class DevDataTest(unittest.TestCase):
         out = tempfile.TemporaryDirectory()
         self.addCleanup(out.cleanup)
         self.dest = Path(out.name)
+
+    def maker(self, make, **config):
+        """The service with something that makes copies, for this test. They
+        are the project "live"'s, which has none before or after."""
+        self.addCleanup(shutil.rmtree, self.root / "store/live", ignore_errors=True)
+        out = tempfile.TemporaryDirectory()
+        self.addCleanup(out.cleanup)
+        maker = Maker(Path(out.name) / "make.sock", make)
+        serve(maker)
+        self.addCleanup(maker.server_close)
+        self.addCleanup(maker.shutdown)
+        patched = mock.patch.dict(
+            self.service.config, make=maker.server_address, **config
+        )
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.addCleanup(self.jobs_end)
+        return maker
+
+    def jobs_end(self):
+        for job in self.service._jobs.values():
+            self.assertTrue(job.done.wait(20))
+        self.service._jobs.clear()
+
+    def made(self, project, data, **ago):
+        name = stamp(**ago)
+        self.put(project, name, data)
+        return name
 
     def sign_in(self, project="shop", **kw):
         return dev_data.sign_in(self.url, project, browser=browse, timeout=20, **kw)
@@ -255,6 +312,249 @@ class DevDataTest(unittest.TestCase):
             self.assertEqual(session.copies(), [])
             with self.assertRaisesRegex(dev_data.DevDataError, "no copy yet"):
                 dev_data.pick(session.copies())
+
+    def test_a_copy_of_now_is_made_once_for_everyone(self):
+        go = threading.Event()
+
+        def make(project):
+            go.wait(10)
+            return {"name": self.made(project, b"as it is now")}
+
+        maker = self.maker(make)
+        self.made("live", b"an hour old", hours=1)
+        with (
+            mock.patch.object(server_module, "WAIT_SECONDS", 0.05),
+            self.sign_in("live") as one,
+            self.sign_in("live") as two,
+        ):
+            got = []
+            said = []
+            asking = [
+                threading.Thread(
+                    target=lambda s=s: got.append(s.current(say=said.append))
+                )
+                for s in (one, two)
+            ]
+            for thread in asking:
+                thread.start()
+            time.sleep(0.4)
+            self.assertEqual(got, [])
+            go.set()
+            for thread in asking:
+                thread.join(10)
+            self.assertEqual(len(got), 2)
+            self.assertEqual(got[0], got[1])
+            self.assertEqual(maker.asked, ["live"])
+            self.assertEqual(
+                said, ["making  a sanitized copy of production as it is now"] * 2
+            )
+            self.assertEqual(one.fetch(got[0], self.dest).read_bytes(), b"as it is now")
+            # Minutes later it is still of now, and nothing is made or said.
+            self.assertEqual(two.current(say=said.append), got[0])
+            self.assertEqual(maker.asked, ["live"])
+            self.assertEqual(len(said), 2)
+        self.assertIn(
+            ("making", {"project": "live", "user": "zoe"}),
+            self.events,
+        )
+
+    def test_how_old_a_copy_of_now_may_be(self):
+        maker = self.maker(lambda p: {"name": self.made(p, b"new")})
+        recent = self.made("live", b"recent", minutes=14)
+        with self.sign_in("live") as session:
+            self.assertEqual(session.current().name, recent)
+            self.assertEqual(maker.asked, [])
+            self.service.config["reuse_seconds"] = 60
+            self.assertNotEqual(session.current().name, recent)
+            self.assertEqual(maker.asked, ["live"])
+
+    def test_one_that_took_long_to_make_is_of_now_when_it_is_done(self):
+        maker = self.maker(lambda p: {"name": self.made(p, b"slow", hours=1)})
+        with self.sign_in("live") as session:
+            first = session.current()
+            self.assertEqual(session.current(), first)
+        self.assertEqual(maker.asked, ["live"])
+
+    def test_one_that_cannot_be_made(self):
+        answers = [{"error": "sanitizing it failed"}, None, {"name": STAMP}, {}]
+        maker = self.maker(lambda _p: answers.pop(0))
+        kept = self.made("live", b"from before", hours=2)
+        with self.sign_in("live") as session:
+            with self.assertRaisesRegex(dev_data.DevDataError, "sanitizing it failed"):
+                session.current()
+            # No answer, a copy that is not there, and nonsense. Asked anew each time.
+            for _ in range(3):
+                with self.assertRaisesRegex(dev_data.DevDataError, "could not be made"):
+                    session.current()
+            self.assertEqual(len(maker.asked), 4)
+            self.assertEqual([c.name for c in session.copies()], [kept])
+            self.service.config["make"] = "/nowhere"
+            with self.assertRaisesRegex(dev_data.DevDataError, "could not be made"):
+                session.current()
+        failed = [f for event, f in self.events if event == "making failed"]
+        self.assertEqual(failed[0]["error"], "sanitizing it failed")
+        self.assertEqual(len(failed), 5)
+
+    def test_one_that_does_not_even_start(self):
+        maker = self.maker(lambda p: {"name": self.made(p, b"next time")})
+        with (
+            mock.patch.object(
+                server_module.threading.Thread, "start", side_effect=RuntimeError
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self.service.current("live", "zoe")
+        # Nobody is left waiting for it.
+        with self.sign_in("live") as session:
+            self.assertEqual(session.current().suffix, "dump")
+        self.assertEqual(maker.asked, ["live"])
+
+    def test_an_exception_is_for_the_log(self):
+        self.maker(lambda _p: None)
+        self.service.config["make"] = "/nowhere/make.sock"
+        with (
+            self.sign_in("live") as session,
+            self.assertRaisesRegex(dev_data.DevDataError, "could not be made") as told,
+        ):
+            session.current()
+        self.assertNotIn("No such file", str(told.exception))
+        (failed,) = [f for event, f in self.events if event == "making failed"]
+        self.assertIn("No such file", failed["error"])
+
+    def test_where_nothing_makes_them_the_newest_is_given(self):
+        with self.sign_in() as session:
+            self.assertEqual(session.current().name, STAMP)
+        with (
+            self.sign_in("empty") as session,
+            self.assertRaisesRegex(dev_data.DevDataError, "no copy yet"),
+        ):
+            session.current()
+
+    def test_a_token_lasts_while_it_waits(self):
+        def make(project):
+            time.sleep(1.5)
+            return {"name": self.made(project, b"at last")}
+
+        self.maker(make)
+        with (
+            mock.patch.object(server_module, "WAIT_SECONDS", 0.1),
+            mock.patch.object(self.service.tokens, "seconds", 0.8),
+            self.sign_in("live") as session,
+        ):
+            copy = session.current()
+            self.assertEqual(session.fetch(copy, self.dest).read_bytes(), b"at last")
+            time.sleep(1)
+            self.assertEqual(self.status("/v1/copies", token=session.token), 401)
+
+    def test_only_the_wait_for_one_copy_keeps_a_token(self):
+        # The groups are read at sign-in: whoever has left them must not stay by asking.
+        go = threading.Event()
+        self.maker(lambda _p: go.wait(10) and {"error": "x"})
+        self.addCleanup(go.set)
+        with (
+            mock.patch.object(server_module, "WAIT_SECONDS", 0.05),
+            mock.patch.object(self.service.tokens, "renew") as renew,
+            self.sign_in("live") as mine,
+            self.sign_in("shop") as other,
+        ):
+
+            def ask(job, token, status):
+                self.assertEqual(self.status(f"/v1/jobs/{job}", token=token), status)
+                return renew.call_count
+
+            job = self.service.current("live", "zoe")["job"]
+            self.assertEqual(ask("x" * 22, mine.token, 404), 0)
+            self.assertEqual(ask(job, other.token, 404), 0)
+            self.assertEqual(ask(job, mine.token, 200), 1)
+            self.assertEqual(ask(job, mine.token, 200), 2)
+            go.set()
+            self.assertTrue(self.service._jobs[job].done.wait(10))
+            self.assertEqual(ask(job, mine.token, 502), 2)
+            # Nor the next one, which could fail in its turn, and so on.
+            go.clear()
+            again = self.service.current("live", "zoe")["job"]
+            self.assertNotEqual(again, job)
+            self.assertEqual(ask(again, mine.token, 200), 2)
+
+    def test_a_job_is_its_projects_own(self):
+        go = threading.Event()
+        self.maker(lambda _p: go.wait(10) and {"error": "x"})
+        self.addCleanup(go.set)
+        with self.sign_in("live") as mine, self.sign_in("shop") as other:
+            job = self.service.current("live", "zoe")["job"]
+            with mock.patch.object(server_module, "WAIT_SECONDS", 0.05):
+                self.assertEqual(self.status(f"/v1/jobs/{job}", token=mine.token), 200)
+                for path, token in (
+                    (job, other.token),
+                    ("x" * 22, mine.token),
+                    ("", mine.token),
+                ):
+                    self.assertEqual(self.status(f"/v1/jobs/{path}", token=token), 404)
+                self.assertEqual(self.status(f"/v1/jobs/{job}"), 401)
+        self.assertEqual(self.status("/v1/copies", body={}), 401)
+
+    def test_a_wait_outlasts_the_network(self):
+        real = dev_data._request
+        self.maker(lambda p: {"name": self.made(p, b"through")})
+        for where, failures, ends in (
+            ("/v1/jobs/", dev_data.PATIENCE - 1, True),
+            ("/v1/jobs/", 99, False),
+            ("/v1/copies", dev_data.PATIENCE - 1, True),
+            ("/v1/copies", 99, False),
+        ):
+            left = [failures]
+
+            def flaky(url, left=left, where=where, **kw):
+                if where in url and left[0]:
+                    left[0] -= 1
+                    raise dev_data.Unreachable("cannot reach the dev-data service")
+                return real(url, **kw)
+
+            with (
+                self.subTest(where=where, failures=failures),
+                self.sign_in("live") as session,
+                mock.patch.object(dev_data, "_request", flaky),
+                mock.patch.object(dev_data.time, "sleep"),
+            ):
+                self.service.config["reuse_seconds"] = 0
+                if ends:
+                    self.assertEqual(session.current().suffix, "dump")
+                else:
+                    with self.assertRaises(dev_data.Unreachable):
+                        session.current()
+
+    def test_an_answer_cut_short(self):
+        real = dev_data._request
+        self.maker(lambda p: {"name": self.made(p, b"whole")})
+        cut = mock.MagicMock()
+        cut.__enter__.return_value.read.side_effect = [
+            http.client.IncompleteRead(b'{"jo'),
+            ConnectionResetError("reset by peer"),
+            b'{"jo',
+        ]
+        left = ["/jobs/"] * 3
+
+        def flaky(url, **kw):
+            if left and left[0] in url:
+                left.pop()
+                return cut
+            return real(url, **kw)
+
+        with (
+            self.sign_in("live") as session,
+            mock.patch.object(dev_data, "_request", flaky),
+            mock.patch.object(dev_data.time, "sleep") as slept,
+        ):
+            self.assertEqual(session.current().suffix, "dump")
+            self.assertEqual(slept.call_count, 3)
+            left[:] = ["/v1/copies"]
+            cut.__enter__.return_value.read.side_effect = [b"{}"]
+            with self.assertRaisesRegex(dev_data.DevDataError, "with no copy"):
+                session.current()
+            left[:] = ["/v1/copies"]
+            cut.__enter__.return_value.read.side_effect = ConnectionResetError("reset")
+            with self.assertRaisesRegex(dev_data.DevDataError, "did not arrive whole"):
+                session.copies()
 
     def test_a_token_for_someone_else(self):
         for claims in (
