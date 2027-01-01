@@ -299,6 +299,16 @@ def _repo(pr: Mapping[str, Any]) -> str:
     return pr["base"]["repo"]["full_name"]
 
 
+def _merge_body(pr: Mapping[str, Any]) -> str:
+    """The squash body of a port: its own description, which says what it carries.
+
+    A squash takes the messages of the port's commits, and the cherry-pick's message is
+    the original's, header included: release-please would then list the change twice,
+    once for the pull request it was carried from and once for this one. A port's
+    description never has a conventional header in it, and it is never empty here."""
+    return (pr.get("body") or "").strip() or "Carries a merged change to this branch."
+
+
 def finish(
     product: Product,
     repo: str,
@@ -325,6 +335,7 @@ def finish(
                 gates,
                 merge_method,
                 head_sha=pr["head"]["sha"],
+                body=_merge_body(pr),
             )
         else:
             out[number] = "open"
@@ -377,5 +388,6 @@ def status(
                 gates,
                 merge_method,
                 head_sha=pr["head"]["sha"],
+                body=_merge_body(pr),
             )
     return state
