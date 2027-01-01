@@ -5,6 +5,7 @@ Usage: test_dev_data.py PYTHON_DIR
 """
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import http.cookiejar
@@ -120,6 +121,26 @@ def browse(url):
         opener.open(url, timeout=10).read()
     except urllib.error.URLError:
         pass
+
+
+class Clock:
+    """The time module, with its sleep replaced. dev_data is given this in place
+    of `time`, not time.sleep itself: a subprocess polls with time.sleep from its
+    own thread, and a patch of that would count those polls as waits."""
+
+    def __init__(self, sleep):
+        self.sleep = sleep
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@contextlib.contextmanager
+def quick_waits():
+    """dev_data's own waits return at once, and each one is counted."""
+    sleep = mock.MagicMock(name="sleep")
+    with mock.patch.object(dev_data, "time", Clock(sleep)):
+        yield sleep
 
 
 def stamp(**ago):
@@ -514,7 +535,7 @@ class DevDataTest(unittest.TestCase):
                 self.subTest(where=where, failures=failures),
                 self.sign_in("live") as session,
                 mock.patch.object(dev_data, "_request", flaky),
-                mock.patch.object(dev_data.time, "sleep"),
+                quick_waits(),
             ):
                 self.service.config["reuse_seconds"] = 0
                 if ends:
@@ -543,7 +564,7 @@ class DevDataTest(unittest.TestCase):
         with (
             self.sign_in("live") as session,
             mock.patch.object(dev_data, "_request", flaky),
-            mock.patch.object(dev_data.time, "sleep") as slept,
+            quick_waits() as slept,
         ):
             self.assertEqual(session.current().suffix, "dump")
             self.assertEqual(slept.call_count, 3)
