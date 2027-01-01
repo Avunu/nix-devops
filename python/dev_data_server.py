@@ -160,7 +160,9 @@ class Job:
         self.ended: float | None = None
         self.done = threading.Event()
         self.copy: dict | None = None
-        self.error = "the copy could not be made"
+        # Unless the host says why. What went wrong here can name paths and hosts:
+        # that is for the log.
+        self.error = "the copy could not be made; the dev-data service's log says why"
 
 
 def age_of(name: str) -> float:
@@ -451,9 +453,11 @@ class Service:
             if not self.config.get("make"):
                 raise Refused(404, "there is no copy yet")
             job = Job(project)
+            # Kept once it runs: one that could not start would never end, and the
+            # project would wait for it from then on.
+            threading.Thread(target=self._make, args=(job,), daemon=True).start()
             self._jobs[job.id] = job
         log("making", project=project, user=user)
-        threading.Thread(target=self._make, args=(job,), daemon=True).start()
         return {"job": job.id}
 
     def _make(self, job: Job) -> None:

@@ -162,15 +162,21 @@ class Session:
     def current(self, *, say: Callable[[str], None] = lambda _line: None) -> Copy:
         """A copy of production as it is now, which is made for this unless one
         was made minutes ago. It returns when the copy is there."""
-        said = _answer(f"{self.url}/v1/copies", token=self.token, body={})
-        if "job" in said:
-            say("making  a sanitized copy of production as it is now")
         began = told = time.monotonic()
         silent = 0
-        while "job" in said:
-            job = urllib.parse.quote(str(said["job"]), safe="")
+        said: dict = {}
+        while "copy" not in said:
             try:
-                said = _answer(f"{self.url}/v1/jobs/{job}", token=self.token)
+                if "job" in said:
+                    job = urllib.parse.quote(str(said["job"]), safe="")
+                    said = _answer(f"{self.url}/v1/jobs/{job}", token=self.token)
+                else:
+                    # Asked twice, where the answer was lost, it is the same job.
+                    said = _answer(f"{self.url}/v1/copies", token=self.token, body={})
+                    if "job" in said:
+                        say("making  a sanitized copy of production as it is now")
+                if "job" not in said and "copy" not in said:
+                    raise DevDataError("the dev-data service answered with no copy")
                 silent = 0
             except Unreachable:
                 # It goes on being made meanwhile.

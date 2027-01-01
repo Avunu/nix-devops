@@ -395,6 +395,32 @@ class DevDataTest(unittest.TestCase):
         self.assertEqual(failed[0]["error"], "sanitizing it failed")
         self.assertEqual(len(failed), 5)
 
+    def test_one_that_does_not_even_start(self):
+        maker = self.maker(lambda p: {"name": self.made(p, b"next time")})
+        with (
+            mock.patch.object(
+                server_module.threading.Thread, "start", side_effect=RuntimeError
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self.service.current("live", "zoe")
+        # Nobody is left waiting for it.
+        with self.sign_in("live") as session:
+            self.assertEqual(session.current().suffix, "dump")
+        self.assertEqual(maker.asked, ["live"])
+
+    def test_an_exception_is_for_the_log(self):
+        self.maker(lambda _p: None)
+        self.service.config["make"] = "/nowhere/make.sock"
+        with (
+            self.sign_in("live") as session,
+            self.assertRaisesRegex(dev_data.DevDataError, "could not be made") as told,
+        ):
+            session.current()
+        self.assertNotIn("No such file", str(told.exception))
+        (failed,) = [f for event, f in self.events if event == "making failed"]
+        self.assertIn("No such file", failed["error"])
+
     def test_where_nothing_makes_them_the_newest_is_given(self):
         with self.sign_in() as session:
             self.assertEqual(session.current().name, STAMP)
@@ -470,17 +496,22 @@ class DevDataTest(unittest.TestCase):
     def test_a_wait_outlasts_the_network(self):
         real = dev_data._request
         self.maker(lambda p: {"name": self.made(p, b"through")})
-        for failures, ends in ((dev_data.PATIENCE - 1, True), (99, False)):
+        for where, failures, ends in (
+            ("/v1/jobs/", dev_data.PATIENCE - 1, True),
+            ("/v1/jobs/", 99, False),
+            ("/v1/copies", dev_data.PATIENCE - 1, True),
+            ("/v1/copies", 99, False),
+        ):
             left = [failures]
 
-            def flaky(url, left=left, **kw):
-                if "/jobs/" in url and left[0]:
+            def flaky(url, left=left, where=where, **kw):
+                if where in url and left[0]:
                     left[0] -= 1
                     raise dev_data.Unreachable("cannot reach the dev-data service")
                 return real(url, **kw)
 
             with (
-                self.subTest(failures=failures),
+                self.subTest(where=where, failures=failures),
                 self.sign_in("live") as session,
                 mock.patch.object(dev_data, "_request", flaky),
                 mock.patch.object(dev_data.time, "sleep"),
@@ -516,6 +547,10 @@ class DevDataTest(unittest.TestCase):
         ):
             self.assertEqual(session.current().suffix, "dump")
             self.assertEqual(slept.call_count, 3)
+            left[:] = ["/v1/copies"]
+            cut.__enter__.return_value.read.side_effect = [b"{}"]
+            with self.assertRaisesRegex(dev_data.DevDataError, "with no copy"):
+                session.current()
             left[:] = ["/v1/copies"]
             cut.__enter__.return_value.read.side_effect = ConnectionResetError("reset")
             with self.assertRaisesRegex(dev_data.DevDataError, "did not arrive whole"):
