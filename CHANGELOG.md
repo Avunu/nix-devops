@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.31.1](https://github.com/Avunu/nix-devops/compare/v1.31.0...v1.31.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** bump nixpkgs from `23bf328` to `cdaea04` in the nix group ([#199](https://github.com/Avunu/nix-devops/issues/199)) ([4ce0d5f](https://github.com/Avunu/nix-devops/commit/4ce0d5f216781695726df029fbd820e9282e779f))
+* **ports:** a port's squash takes its own description, not its commits ([e25cbe7](https://github.com/Avunu/nix-devops/commit/e25cbe7c2b82f81157266f8a4813cfbf79fe21a5))
+* **ports:** keep a port's breaking footers in its squash body ([5c24cf5](https://github.com/Avunu/nix-devops/commit/5c24cf583b636405205621b3a1764e0dd031d1c3))
+
 ## [1.31.0](https://github.com/Avunu/nix-devops/compare/v1.30.0...v1.31.0) (2027-01-01)
 
 
